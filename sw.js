@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lockin-v4-2';
+const CACHE_NAME = 'lockin-v4-3';
 const ASSETS = [
   './',
   './index.html',
@@ -6,7 +6,8 @@ const ASSETS = [
   './engine.js',
   './app.js',
   './manifest.json',
-  './icon.svg'
+  './icon.svg',
+  './apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {
