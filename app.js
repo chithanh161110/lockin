@@ -39,7 +39,344 @@
   let pickedTaskColor = E.SWATCHES[0];
   let activePocketRange = null;
 
-  // APPLY APPEARANCE SETTINGS LIVE
+  // =========================================================================
+  // LIVE BACKGROUND EFFECTS ENGINE (Stars, Aurora, Fireflies, Rain, Snow, Cyber)
+  // =========================================================================
+  const BgFX = (function () {
+    const canvas = document.getElementById('bgCanvas');
+    const ctx = canvas ? canvas.getContext('2d') : null;
+    let W = 0, H = 0, dpr = 1;
+    let rafId = null;
+    let currentMode = '';
+    let t = 0;
+    let particles = [];
+    let ripples = [];
+    let shooter = null;
+    let nextShooterAt = 0;
+
+    function resolveMode() {
+      const s = E.state.settings || E.DEFAULT_SETTINGS;
+      if (s.bgIntensity === 'off') return 'off';
+      const fx = s.bgEffect || 'auto';
+      if (fx !== 'auto') return fx;
+      const th = s.theme || 'midnight';
+      if (th === 'emerald') return 'aurora';
+      if (th === 'sunset') return 'fireflies';
+      if (th === 'nordic' || th === 'light') return 'snow';
+      return 'stars';
+    }
+
+    function intensityMult() {
+      const i = (E.state.settings && E.state.settings.bgIntensity) || 'subtle';
+      if (i === 'off') return 0;
+      return i === 'vivid' ? 1.0 : 0.56;
+    }
+
+    function getAccents() {
+      const s = E.state.settings || E.DEFAULT_SETTINGS;
+      const obj = E.ACCENTS.find((a) => a.hex === s.accent) || E.ACCENTS[0];
+      return { c1: obj.hex, c2: obj.hex2, isLight: s.theme === 'light' };
+    }
+
+    function resize() {
+      if (!canvas) return;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = Math.floor(W * dpr);
+      canvas.height = Math.floor(H * dpr);
+      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function seed(mode) {
+      particles = [];
+      ripples = [];
+      shooter = null;
+      nextShooterAt = performance.now() + 3500;
+      if (!W || !H) resize();
+
+      if (mode === 'stars') {
+        for (let i = 0; i < 88; i++) {
+          particles.push({
+            x: Math.random() * W,
+            y: Math.random() * H,
+            r: 0.6 + Math.random() * 1.5,
+            phase: Math.random() * Math.PI * 2,
+            spd: 0.015 + Math.random() * 0.03,
+            tint: i % 7 === 0 ? 1 : (i % 9 === 0 ? 2 : 0)
+          });
+        }
+      } else if (mode === 'fireflies') {
+        for (let i = 0; i < 34; i++) {
+          particles.push({
+            x: Math.random() * W,
+            y: Math.random() * H,
+            r: 1.8 + Math.random() * 2.8,
+            vy: 0.25 + Math.random() * 0.45,
+            phase: Math.random() * Math.PI * 2,
+            sway: 0.3 + Math.random() * 0.6,
+            warm: Math.random() > 0.35
+          });
+        }
+      } else if (mode === 'rain') {
+        for (let i = 0; i < 64; i++) {
+          particles.push({
+            x: Math.random() * (W + 80),
+            y: Math.random() * H,
+            len: 12 + Math.random() * 18,
+            vy: 8 + Math.random() * 6,
+            a: 0.16 + Math.random() * 0.28
+          });
+        }
+      } else if (mode === 'snow') {
+        for (let i = 0; i < 56; i++) {
+          particles.push({
+            x: Math.random() * W,
+            y: Math.random() * H,
+            r: 1.2 + Math.random() * 2.4,
+            vy: 0.45 + Math.random() * 0.9,
+            phase: Math.random() * Math.PI * 2,
+            a: 0.3 + Math.random() * 0.5
+          });
+        }
+      } else if (mode === 'cyber') {
+        for (let i = 0; i < 22; i++) {
+          particles.push({
+            x: Math.random() * W,
+            y: Math.random() * H,
+            len: 35 + Math.random() * 75,
+            vy: 1.4 + Math.random() * 2.2,
+            alt: i % 2 === 0
+          });
+        }
+      }
+    }
+
+    function drawStars(mult, acc, now) {
+      particles.forEach((p) => {
+        p.phase += p.spd;
+        const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(p.phase));
+        const alpha = tw * mult * 0.85;
+        ctx.fillStyle = p.tint === 1
+          ? E.hexToRgba(acc.c2, alpha)
+          : p.tint === 2
+            ? E.hexToRgba(acc.c1, alpha)
+            : (acc.isLight ? `rgba(30,41,59,${alpha * 0.55})` : `rgba(244,248,255,${alpha})`);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      if (!shooter && now > nextShooterAt) {
+        shooter = {
+          x: W * (0.2 + Math.random() * 0.7),
+          y: H * (0.06 + Math.random() * 0.28),
+          vx: -8 - Math.random() * 4,
+          vy: 4 + Math.random() * 3,
+          life: 1
+        };
+        nextShooterAt = now + 8000 + Math.random() * 6000;
+      }
+      if (shooter) {
+        const g = ctx.createLinearGradient(shooter.x, shooter.y, shooter.x - shooter.vx * 7, shooter.y - shooter.vy * 7);
+        const headCol = acc.isLight ? `rgba(99,102,241,${shooter.life * mult})` : `rgba(255,255,255,${shooter.life * mult})`;
+        g.addColorStop(0, headCol);
+        g.addColorStop(1, 'transparent');
+        ctx.strokeStyle = g;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(shooter.x, shooter.y);
+        ctx.lineTo(shooter.x - shooter.vx * 7, shooter.y - shooter.vy * 7);
+        ctx.stroke();
+        shooter.x += shooter.vx;
+        shooter.y += shooter.vy;
+        shooter.life -= 0.032;
+        if (shooter.life <= 0) shooter = null;
+      }
+    }
+
+    function drawAurora(mult, acc) {
+      const ribbons = [
+        { yBase: H * 0.22, amp: 34, freq: 0.006, spd: 0.012, col: acc.c1, h: H * 0.28 },
+        { yBase: H * 0.34, amp: 28, freq: 0.008, spd: -0.009, col: acc.c2, h: H * 0.26 },
+        { yBase: H * 0.78, amp: 24, freq: 0.007, spd: 0.01, col: acc.c2, h: H * 0.22 }
+      ];
+      ribbons.forEach((rb, idx) => {
+        const grad = ctx.createLinearGradient(0, rb.yBase - rb.h * 0.5, 0, rb.yBase + rb.h * 0.6);
+        grad.addColorStop(0, 'transparent');
+        grad.addColorStop(0.45, E.hexToRgba(rb.col, 0.22 * mult));
+        grad.addColorStop(1, 'transparent');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(0, rb.yBase + rb.h);
+        for (let x = 0; x <= W + 24; x += 24) {
+          const y = rb.yBase + Math.sin(x * rb.freq + t * rb.spd * 60 + idx * 2) * rb.amp;
+          ctx.lineTo(x, y - rb.h * 0.35);
+        }
+        ctx.lineTo(W, rb.yBase + rb.h);
+        ctx.closePath();
+        ctx.fill();
+      });
+    }
+
+    function drawFireflies(mult, acc) {
+      particles.forEach((p) => {
+        p.y -= p.vy;
+        p.phase += 0.025;
+        p.x += Math.sin(p.phase) * p.sway;
+        if (p.y < -15) { p.y = H + 15; p.x = Math.random() * W; }
+        const pulse = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(p.phase * 1.4));
+        const col = p.warm ? '#fbbf24' : acc.c2;
+        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 4.5);
+        g.addColorStop(0, E.hexToRgba(col, 0.85 * pulse * mult));
+        g.addColorStop(1, 'transparent');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    function drawRain(mult, acc) {
+      ctx.lineWidth = 1.1;
+      particles.forEach((p) => {
+        p.x -= p.vy * 0.16;
+        p.y += p.vy;
+        if (p.y > H + 20) {
+          if (Math.random() < 0.16) {
+            ripples.push({ x: p.x, y: H * (0.72 + Math.random() * 0.25), r: 2, a: 0.45 * mult });
+          }
+          p.y = -20;
+          p.x = Math.random() * (W + 80);
+        }
+        ctx.strokeStyle = E.hexToRgba(acc.c2, p.a * mult);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + p.len * 0.16, p.y - p.len);
+        ctx.stroke();
+      });
+
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const rp = ripples[i];
+        ctx.strokeStyle = E.hexToRgba(acc.c2, rp.a);
+        ctx.beginPath();
+        ctx.ellipse(rp.x, rp.y, rp.r * 1.8, rp.r * 0.55, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        rp.r += 0.7;
+        rp.a -= 0.014;
+        if (rp.a <= 0) ripples.splice(i, 1);
+      }
+    }
+
+    function drawSnow(mult, acc) {
+      particles.forEach((p) => {
+        p.y += p.vy;
+        p.phase += 0.02;
+        p.x += Math.sin(p.phase) * 0.45;
+        if (p.y > H + 10) { p.y = -10; p.x = Math.random() * W; }
+        ctx.fillStyle = acc.isLight
+          ? E.hexToRgba(acc.c1, p.a * 0.52 * mult)
+          : `rgba(241,245,255,${p.a * 0.72 * mult})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    function drawCyber(mult, acc) {
+      // Subtle horizon perspective grid near bottom (shines right behind glass dock)
+      const horizonY = H * 0.56;
+      ctx.strokeStyle = E.hexToRgba(acc.c1, 0.18 * mult);
+      ctx.lineWidth = 1;
+      for (let i = -8; i <= 8; i++) {
+        ctx.beginPath();
+        ctx.moveTo(W / 2 + i * 18, horizonY);
+        ctx.lineTo(W / 2 + i * 88, H);
+        ctx.stroke();
+      }
+      const offset = (t * 0.7) % 1;
+      for (let j = 0; j < 10; j++) {
+        const prog = Math.pow((j + offset) / 10, 2);
+        const y = horizonY + prog * (H - horizonY);
+        ctx.strokeStyle = E.hexToRgba(acc.c2, prog * 0.24 * mult);
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+      }
+      // Subtle falling digital streaks
+      particles.forEach((p) => {
+        p.y += p.vy;
+        if (p.y - p.len > H) { p.y = -10; p.x = Math.random() * W; }
+        const g = ctx.createLinearGradient(p.x, p.y - p.len, p.x, p.y);
+        g.addColorStop(0, 'transparent');
+        g.addColorStop(1, E.hexToRgba(p.alt ? acc.c2 : acc.c1, 0.34 * mult));
+        ctx.strokeStyle = g;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - p.len);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+      });
+    }
+
+    function loop(now) {
+      if (!ctx || document.hidden) { rafId = null; return; }
+      const mode = resolveMode();
+      const mult = intensityMult();
+      if (mode === 'off' || mult === 0) {
+        ctx.clearRect(0, 0, W, H);
+        rafId = null;
+        return;
+      }
+      if (mode !== currentMode) {
+        currentMode = mode;
+        seed(mode);
+      }
+      ctx.clearRect(0, 0, W, H);
+      t += 0.016;
+      const acc = getAccents();
+
+      if (mode === 'stars') drawStars(mult, acc, now);
+      else if (mode === 'aurora') drawAurora(mult, acc);
+      else if (mode === 'fireflies') drawFireflies(mult, acc);
+      else if (mode === 'rain') drawRain(mult, acc);
+      else if (mode === 'snow') drawSnow(mult, acc);
+      else if (mode === 'cyber') drawCyber(mult, acc);
+
+      rafId = requestAnimationFrame(loop);
+    }
+
+    function refresh() {
+      if (!ctx) return;
+      const mode = resolveMode();
+      if (mode === 'off') {
+        currentMode = 'off';
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = null;
+        ctx.clearRect(0, 0, W, H);
+        return;
+      }
+      if (mode !== currentMode) {
+        currentMode = mode;
+        seed(mode);
+      }
+      if (!rafId && !document.hidden) rafId = requestAnimationFrame(loop);
+    }
+
+    window.addEventListener('resize', () => { resize(); seed(currentMode); });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refresh();
+      else if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    });
+
+    resize();
+    return { refresh };
+  })();
+
+  // =========================================================================
+  // APPEARANCE, HAPTICS, SOUND & TOAST
+  // =========================================================================
   function applySettingsToDOM() {
     const s = E.state.settings || E.DEFAULT_SETTINGS;
     const root = document.documentElement;
@@ -51,14 +388,15 @@
     const accObj = E.ACCENTS.find((a) => a.hex === s.accent) || E.ACCENTS[0];
     root.style.setProperty('--accent', accObj.hex);
     root.style.setProperty('--accent-2', accObj.hex2);
-    root.style.setProperty('--accent-soft', E.hexToRgba(accObj.hex, s.theme === 'light' ? 0.14 : 0.18));
+    root.style.setProperty('--accent-soft', E.hexToRgba(accObj.hex, s.theme === 'light' ? 0.14 : 0.2));
 
     const themeObj = E.THEMES.find((t) => t.id === s.theme) || E.THEMES[0];
     const meta = document.getElementById('metaThemeColor');
     if (meta) meta.setAttribute('content', themeObj.meta);
+
+    BgFX.refresh();
   }
 
-  // HAPTICS (iOS 18 native <input type="checkbox" switch> trick)
   function haptic(force = false) {
     if (!force && (!E.state.settings || !E.state.settings.haptics)) return;
     try {
@@ -67,7 +405,6 @@
     } catch {}
   }
 
-  // SOUND POP (optional Web Audio feedback)
   let audioCtx = null;
   function playPopSound() {
     if (!E.state.settings || !E.state.settings.sound) return;
@@ -91,7 +428,6 @@
     } catch {}
   }
 
-  // TOAST
   let toastTimer;
   function toast(msg, actLabel, actFn) {
     const el = document.getElementById('toast');
@@ -109,7 +445,6 @@
     toastTimer = setTimeout(() => el.classList.remove('show'), 3300);
   }
 
-  // SPARKLE BURST
   function burst(el, color = '#34d399') {
     if (!E.state.settings || E.state.settings.sparkles === false) return;
     if (!el || !el.getBoundingClientRect) return;
@@ -186,7 +521,7 @@
     const blob = new Blob([JSON.stringify(E.state, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `lockin-v4-backup-${E.todayKey()}.json`;
+    a.download = `lockin-backup-${E.todayKey()}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
 
@@ -260,7 +595,7 @@
       carouselCount = 0;
       dotsEl.innerHTML = '';
       track.innerHTML = `
-        <div class="dl-widget-slide" id="dlEmptySlide" style="background:linear-gradient(135deg,#1d233a,#141826)">
+        <div class="dl-widget-slide" id="dlEmptySlide" style="background:linear-gradient(135deg,rgba(29,35,58,0.75),rgba(20,24,38,0.75))">
           <div class="dlw-top">
             <div>
               <div class="dlw-kicker">Deadline Widget</div>
@@ -283,7 +618,7 @@
       const dl = E.deadlineMeta(t);
       const ms = t.milestones || [];
       const msDone = ms.filter((m) => m.done).length;
-      const bg = `linear-gradient(135deg, ${E.hexToRgba(t.color, 0.42)} 0%, #141928 85%)`;
+      const bg = `linear-gradient(135deg, ${E.hexToRgba(t.color, 0.42)} 0%, rgba(18, 23, 38, 0.72) 88%)`;
       const numTxt = dl.leftDays < 0 ? `${Math.abs(dl.leftDays)}d` : dl.leftDays === 0 ? '0d' : `${dl.leftDays}d`;
       const lblTxt = dl.leftDays < 0 ? 'Overdue' : dl.leftDays === 0 ? 'Today!' : 'Left';
       return `
@@ -1156,7 +1491,7 @@
     toast('Deleted');
   };
 
-  // SLOT MODAL (#4 Just This Day vs All Weeks + #5 Smart Pocket Suggest)
+  // SLOT MODAL
   function syncSlotRepeatUI() {
     const sl = editSlotId ? E.state.slots.find((x) => x.id === editSlotId) : null;
     const isEditingRepeating = !!(sl && sl.repeat !== 'none');
@@ -1463,7 +1798,7 @@
     toast(`Updated to ${E.fmtDur(log.actualMin)}`);
   };
 
-  // REDESIGNED SETTINGS MODAL
+  // SETTINGS MODAL
   function renderSettingsModal() {
     const s = E.state.settings || E.DEFAULT_SETTINGS;
 
@@ -1500,6 +1835,27 @@
       };
     });
 
+    const fxGrid = document.getElementById('bgFxGrid');
+    fxGrid.innerHTML = E.BG_EFFECTS.map((f) => `
+      <button type="button" class="fx-pill ${(s.bgEffect || 'auto') === f.id ? 'active' : ''}" data-fx="${f.id}">
+        <span>${f.icon}</span><span>${f.label}</span>
+      </button>
+    `).join('');
+    fxGrid.querySelectorAll('[data-fx]').forEach((btn) => {
+      btn.onclick = () => {
+        haptic();
+        E.state.settings.bgEffect = btn.dataset.fx;
+        if (E.state.settings.bgIntensity === 'off') E.state.settings.bgIntensity = 'subtle';
+        E.save();
+        applySettingsToDOM();
+        renderSettingsModal();
+      };
+    });
+
+    document.getElementById('setBgIntSeg').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.int === (s.bgIntensity || 'subtle'));
+    });
+
     document.getElementById('setFontSel').value = s.font || 'system';
     document.getElementById('setSizeSeg').querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', b.dataset.sz === (s.size || 'md'));
@@ -1517,6 +1873,16 @@
     document.getElementById('setCdDate').value = E.state.countdownDate || '';
     renderBackupStatus();
   }
+
+  document.getElementById('setBgIntSeg').querySelectorAll('button').forEach((b) => {
+    b.onclick = () => {
+      haptic();
+      E.state.settings.bgIntensity = b.dataset.int;
+      E.save();
+      applySettingsToDOM();
+      renderSettingsModal();
+    };
+  });
 
   document.getElementById('setFontSel').onchange = (e) => {
     haptic();
@@ -1642,7 +2008,7 @@
     b.onclick = () => { haptic(); closeModal(b.dataset.close); };
   });
 
-  // TWO-STAGE SLIDING TAB SWITCH (honors motion setting + spam-safe!)
+  // TWO-STAGE SLIDING TAB SWITCH
   function switchTab(nextTab) {
     if (nextTab === activeTab) return;
     haptic();

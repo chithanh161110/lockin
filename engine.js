@@ -10,6 +10,8 @@
     font: 'system',
     size: 'md',
     timeFormat: '12h',
+    bgEffect: 'auto',
+    bgIntensity: 'subtle',
     haptics: true,
     sound: false,
     sparkles: true,
@@ -17,12 +19,12 @@
   };
 
   const THEMES = [
-    { id: 'midnight', label: 'Midnight', meta: '#090b11', preview: 'linear-gradient(135deg,#090b11,#1e2540)' },
+    { id: 'midnight', label: 'Midnight', meta: '#070910', preview: 'linear-gradient(135deg,#070910,#1e2540)' },
     { id: 'oled',     label: 'OLED',     meta: '#000000', preview: 'linear-gradient(135deg,#000000,#18181f)' },
-    { id: 'emerald',  label: 'Emerald',  meta: '#07100e', preview: 'linear-gradient(135deg,#07100e,#173a31)' },
-    { id: 'sunset',   label: 'Sunset',   meta: '#120b14', preview: 'linear-gradient(135deg,#120b14,#47213a)' },
-    { id: 'nordic',   label: 'Nordic',   meta: '#0b1220', preview: 'linear-gradient(135deg,#0b1220,#1f365c)' },
-    { id: 'light',    label: 'Light',    meta: '#f3f5fa', preview: 'linear-gradient(135deg,#ffffff,#dce3f2)' }
+    { id: 'emerald',  label: 'Emerald',  meta: '#050e0c', preview: 'linear-gradient(135deg,#050e0c,#173a31)' },
+    { id: 'sunset',   label: 'Sunset',   meta: '#110913', preview: 'linear-gradient(135deg,#110913,#47213a)' },
+    { id: 'nordic',   label: 'Nordic',   meta: '#09101d', preview: 'linear-gradient(135deg,#09101d,#1f365c)' },
+    { id: 'light',    label: 'Light',    meta: '#edf1f9', preview: 'linear-gradient(135deg,#ffffff,#dce3f2)' }
   ];
 
   const ACCENTS = [
@@ -34,11 +36,33 @@
     { hex: '#3b82f6', hex2: '#a78bfa' }
   ];
 
+  const BG_EFFECTS = [
+    { id: 'auto',      icon: '🎨', label: 'Auto' },
+    { id: 'stars',     icon: '✨', label: 'Stars' },
+    { id: 'aurora',    icon: '🌌', label: 'Aurora' },
+    { id: 'fireflies', icon: '🔥', label: 'Fireflies' },
+    { id: 'rain',      icon: '🌧️', label: 'Rain' },
+    { id: 'snow',      icon: '❄️', label: 'Snow' },
+    { id: 'cyber',     icon: '🌐', label: 'Cyber' }
+  ];
+
   const CHANGELOG = [
+    {
+      version: 'v0.4.2',
+      date: 'Dec 25, 2026',
+      latest: true,
+      title: 'Gamification Overhaul Part 2 — Live Skies & Glass Dock',
+      notes: [
+        'Added 6 live animated background effects (Stars + shooting stars, Aurora, Fireflies, Rain, Snow/Dust, Cyber Grid) plus Auto-Match Theme.',
+        'Added Background Intensity control (Off · Subtle · Vivid) with auto-pause when hidden.',
+        'Upgraded the 5-tab bottom bar into a floating frosted-glass dock so background effects shine right through.',
+        'Added subtle translucent glass blur across cards, checklists, timeline & sheets.'
+      ]
+    },
     {
       version: 'v0.4',
       date: 'Dec 25, 2026',
-      latest: true,
+      latest: false,
       title: 'Settings Overhaul, Haptics, Smart Suggest & Backups',
       notes: [
         'Redesigned Settings with 6 themes (incl. OLED & Light), accent colors, fonts, text size & gamification toggles.',
@@ -46,7 +70,7 @@
         'Added Edit "Just this day" vs "All repeating weeks" overrides on repeating slots.',
         'Added Smart Pocket Suggest ranking tasks by deadline urgency & weekly goal deficit.',
         'Added live 12h / 24h time format toggle across the whole app.',
-        'Added 7-day JSON backup reminder popup (triggers at ≤ 2 days left) + Settings status line.'
+        'Added 7-day JSON backup reminder popup (triggers at ≤ 2 days left).'
       ]
     },
     {
@@ -70,8 +94,7 @@
       notes: [
         'Separated Fixed Time Blocks, Auto-Generated Time Pockets & Task Pool.',
         'Added Home Planned vs Actual 7-day bar graph with weekly switching.',
-        'Added Google Calendar-style Day/Week timeline with cross-midnight Sleep blocks.',
-        'Added repeating pocket assignments & created → deadline time-left bars.'
+        'Added Google Calendar-style Day/Week timeline with cross-midnight Sleep blocks.'
       ]
     },
     {
@@ -316,16 +339,17 @@
     DOW_SHORT: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
     SWATCHES: ['#a78bfa', '#22d3ee', '#f472b6', '#34d399', '#fbbf24', '#fb923c', '#60a5fa', '#f87171'],
     BLOCK_STYLES: {
-      school:   { color: '#60a5fa', bg: 'rgba(96, 165, 250, 0.16)', text: 'inherit' },
-      extra:    { color: '#fb923c', bg: 'rgba(251, 146, 60, 0.16)', text: 'inherit' },
-      sleep:    { color: '#818cf8', bg: 'rgba(99, 102, 241, 0.14)', text: 'inherit' },
-      nap:      { color: '#fbbf24', bg: 'rgba(251, 191, 36, 0.15)', text: 'inherit' },
-      life:     { color: '#34d399', bg: 'rgba(52, 211, 153, 0.15)', text: 'inherit' },
-      personal: { color: '#f472b6', bg: 'rgba(244, 114, 182, 0.16)', text: 'inherit' }
+      school:   { color: '#60a5fa', bg: 'rgba(96, 165, 250, 0.18)', text: 'inherit' },
+      extra:    { color: '#fb923c', bg: 'rgba(251, 146, 60, 0.18)', text: 'inherit' },
+      sleep:    { color: '#818cf8', bg: 'rgba(99, 102, 241, 0.16)', text: 'inherit' },
+      nap:      { color: '#fbbf24', bg: 'rgba(251, 191, 36, 0.17)', text: 'inherit' },
+      life:     { color: '#34d399', bg: 'rgba(52, 211, 153, 0.17)', text: 'inherit' },
+      personal: { color: '#f472b6', bg: 'rgba(244, 114, 182, 0.18)', text: 'inherit' }
     },
     DEFAULT_SETTINGS,
     THEMES,
     ACCENTS,
+    BG_EFFECTS,
     CHANGELOG,
 
     state: loadState(),
@@ -342,7 +366,6 @@
     pad, todayKey, parseKey, addDays, dayDiff, dowOf, mondayOf,
     fmtShortDate, toMin, toHHMM, fmt12, fmtDur, fmtHrsCompact, esc, hexToRgba,
 
-    // Live 12h / 24h formatting
     fmtTime(hhmm) {
       if (this.state.settings && this.state.settings.timeFormat === '24h') {
         const [h, m] = (hhmm || '00:00').split(':').map(Number);
@@ -362,13 +385,7 @@
       const last = this.state.lastBackupAt || tk;
       const daysSince = Math.max(0, dayDiff(last, tk));
       const daysLeft = BACKUP_CYCLE_DAYS - daysSince;
-      return {
-        lastAt: last,
-        daysSince,
-        daysLeft,
-        needsReminder: daysLeft <= 2,
-        overdue: daysLeft < 0
-      };
+      return { lastAt: last, daysSince, daysLeft, needsReminder: daysLeft <= 2, overdue: daysLeft < 0 };
     },
 
     isTaskActive(t) {

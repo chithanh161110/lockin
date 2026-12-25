@@ -15,6 +15,9 @@
   <title>LockIn — Scheduler & Tasks</title>
 </head>
 <body>
+  <!-- Live animated background canvas (sits behind glass cards & glass tab dock) -->
+  <canvas id="bgCanvas" class="bg-canvas" aria-hidden="true"></canvas>
+
   <!-- Hidden native iOS 18 switch for Taptic Engine haptic taps -->
   <div class="haptic-host" aria-hidden="true">
     <input type="checkbox" switch id="hapticSwitch" />
@@ -24,7 +27,7 @@
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <h1>LockIn <span class="ver-pill">v0.4</span></h1>
+        <h1>LockIn <span class="ver-pill">v0.4.2</span></h1>
         <div class="date-sub" id="todayLabel"></div>
       </div>
       <div class="header-right">
@@ -178,7 +181,7 @@
     </main>
   </div>
 
-  <!-- 5-TAB BOTTOM NAV -->
+  <!-- FROSTED GLASS 5-TAB DOCK -->
   <nav class="bottom-nav">
     <div class="nav-inner">
       <button class="nav-btn" data-tab="tasks" data-idx="0" type="button">
@@ -324,7 +327,7 @@
     </div>
   </div>
 
-  <!-- MODAL: SLOT TASK INTO POCKET (Smart Suggest + Just This Day vs All Weeks) -->
+  <!-- MODAL: SLOT TASK INTO POCKET -->
   <div class="modal-bg" id="slotModal">
     <div class="sheet">
       <div class="sheet-head">
@@ -413,7 +416,7 @@
     </div>
   </div>
 
-  <!-- MODAL: REDESIGNED SETTINGS -->
+  <!-- MODAL: SETTINGS -->
   <div class="modal-bg" id="settingsModal">
     <div class="sheet">
       <div class="sheet-head">
@@ -421,9 +424,9 @@
         <button class="btn btn-ghost btn-sm" data-close="settingsModal" type="button">Close</button>
       </div>
 
-      <!-- Appearance -->
+      <!-- Appearance & Background FX -->
       <div class="set-group">
-        <div class="set-group-title">Appearance</div>
+        <div class="set-group-title">Appearance &amp; Atmosphere</div>
         <div class="field">
           <label>Theme</label>
           <div class="theme-grid" id="themeGrid"></div>
@@ -432,7 +435,22 @@
           <label>Accent Color</label>
           <div class="swatches" id="accentSwatches"></div>
         </div>
-        <div class="row-2">
+        <div class="field">
+          <label>Background Effect</label>
+          <div class="fx-grid" id="bgFxGrid"></div>
+        </div>
+        <div class="set-row" style="padding-top:4px;">
+          <div>
+            <div class="set-lbl">Effect Intensity</div>
+            <div class="set-sub">Peeks through glass cards &amp; dock</div>
+          </div>
+          <div class="seg" id="setBgIntSeg">
+            <button data-int="off" type="button">Off</button>
+            <button data-int="subtle" type="button">Subtle</button>
+            <button data-int="vivid" type="button">Vivid</button>
+          </div>
+        </div>
+        <div class="row-2" style="margin-top:12px;">
           <div class="field" style="margin-bottom:0;">
             <label>Font</label>
             <select id="setFontSel">
@@ -451,7 +469,7 @@
             </div>
           </div>
         </div>
-        <div class="set-row" style="margin-top:12px;">
+        <div class="set-row" style="margin-top:12px;border-bottom:none;padding-bottom:0;">
           <div>
             <div class="set-lbl">Time Format</div>
             <div class="set-sub">Switch calendar &amp; cards live</div>
