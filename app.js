@@ -1312,6 +1312,10 @@
 
     renderTab(nextTab);
 
+    // Reset internal scroll container so shorter tabs always enter cleanly at the top
+    const appScroll = document.querySelector('.app');
+    if (appScroll) appScroll.scrollTop = 0;
+
     oldEl.classList.add('active', 'leaving');
     newEl.classList.add('active', 'entering', 'content-tucked');
 
