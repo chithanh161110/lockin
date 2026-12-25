@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="midnight" data-font="system" data-size="md" data-motion="on">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="LockIn" />
-  <meta name="theme-color" content="#090b11" />
+  <meta name="theme-color" content="#090b11" id="metaThemeColor" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
@@ -15,10 +15,16 @@
   <title>LockIn — Scheduler & Tasks</title>
 </head>
 <body>
+  <!-- Hidden native iOS 18 switch for Taptic Engine haptic taps -->
+  <div class="haptic-host" aria-hidden="true">
+    <input type="checkbox" switch id="hapticSwitch" />
+    <label for="hapticSwitch" id="hapticLabel"></label>
+  </div>
+
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <h1>LockIn <span class="ver-pill">v0.3</span></h1>
+        <h1>LockIn <span class="ver-pill">v0.4</span></h1>
         <div class="date-sub" id="todayLabel"></div>
       </div>
       <div class="header-right">
@@ -27,6 +33,7 @@
           <div class="d-lbl" id="countdownLbl">Goal</div>
         </button>
         <button class="icon-btn" id="settingsBtn" aria-label="Settings" type="button">
+          <span class="gear-dot" id="settingsDot" style="display:none;"></span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h.01a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51h.01a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.01a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
         </button>
       </div>
@@ -59,9 +66,8 @@
         <div id="longtermContainer"></div>
       </section>
 
-      <!-- TAB 2: HOME (CENTER HERO) -->
+      <!-- TAB 2: HOME -->
       <section class="view active" id="view-home">
-        <!-- iOS Smart-Stack Style Deadline Widget Carousel -->
         <div class="dl-widget-wrap" id="dlCarouselWrap">
           <div class="dl-carousel" id="dlCarousel"></div>
           <div class="dl-dots" id="dlDots"></div>
@@ -86,8 +92,8 @@
             <div class="pct-pill" id="homePctPill">0%</div>
           </div>
           <div class="legend">
-            <span><i style="background:rgba(148,163,184,0.35);"></i>Planned</span>
-            <span><i style="background:linear-gradient(135deg,#22d3ee,#7c5cff);"></i>Actual</span>
+            <span><i style="background:var(--planned-bar);"></i>Planned</span>
+            <span><i style="background:linear-gradient(135deg,var(--accent-2),var(--accent));"></i>Actual</span>
           </div>
           <div class="chart-grid" id="homeChart"></div>
           <div class="chart-tooltip" id="homeChartTip">Tap a bar to see that day’s stats.</div>
@@ -172,7 +178,7 @@
     </main>
   </div>
 
-  <!-- 5-TAB BOTTOM NAV (Tasks · Long-Term · Home · Schedule · Archive) -->
+  <!-- 5-TAB BOTTOM NAV -->
   <nav class="bottom-nav">
     <div class="nav-inner">
       <button class="nav-btn" data-tab="tasks" data-idx="0" type="button">
@@ -318,19 +324,34 @@
     </div>
   </div>
 
-  <!-- MODAL: SLOT TASK INTO POCKET -->
+  <!-- MODAL: SLOT TASK INTO POCKET (Smart Suggest + Just This Day vs All Weeks) -->
   <div class="modal-bg" id="slotModal">
     <div class="sheet">
       <div class="sheet-head">
         <h2 id="slotModalTitle">Assign to Time Pocket</h2>
         <button class="btn btn-ghost btn-sm" data-close="slotModal" type="button">Close</button>
       </div>
+
+      <div class="field" id="slotScopeWrap" style="display:none;">
+        <label>Apply Edit To</label>
+        <select id="slotScopeSel">
+          <option value="one">Just this day</option>
+          <option value="all">All repeating weeks</option>
+        </select>
+        <div class="override-row" id="slotOverrideNote" style="display:none;">
+          <span class="muted">This day has a custom override.</span>
+          <button class="btn btn-ghost btn-sm" id="slotClearOverrideBtn" type="button" style="color:var(--accent-2);padding:2px 6px;">Reset day</button>
+        </div>
+      </div>
+
+      <div class="smart-suggest" id="smartSuggestBox" style="display:none;"></div>
+
       <div class="field">
         <label>Task</label>
         <select id="slotTaskSel"></select>
       </div>
       <div class="field">
-        <label>Start Date</label>
+        <label id="slotDateLbl">Start Date</label>
         <input type="date" id="slotDate" />
       </div>
       <div class="field">
@@ -347,7 +368,7 @@
           <input type="time" id="slotEnd" />
         </div>
       </div>
-      <div class="field">
+      <div class="field" id="slotRepeatField">
         <label>Repeat Period</label>
         <select id="slotRepeat">
           <option value="none">Just this date (one-time)</option>
@@ -392,42 +413,133 @@
     </div>
   </div>
 
-  <!-- MODAL: SETTINGS -->
+  <!-- MODAL: REDESIGNED SETTINGS -->
   <div class="modal-bg" id="settingsModal">
     <div class="sheet">
       <div class="sheet-head">
-        <h2>Settings &amp; Backup</h2>
+        <h2>Settings</h2>
         <button class="btn btn-ghost btn-sm" data-close="settingsModal" type="button">Close</button>
       </div>
-      <div class="row-2">
+
+      <!-- Appearance -->
+      <div class="set-group">
+        <div class="set-group-title">Appearance</div>
         <div class="field">
-          <label>Countdown Label</label>
-          <input id="setCdLabel" placeholder="Gifted Exam" />
+          <label>Theme</label>
+          <div class="theme-grid" id="themeGrid"></div>
         </div>
         <div class="field">
-          <label>Target Date</label>
-          <input type="date" id="setCdDate" />
+          <label>Accent Color</label>
+          <div class="swatches" id="accentSwatches"></div>
+        </div>
+        <div class="row-2">
+          <div class="field" style="margin-bottom:0;">
+            <label>Font</label>
+            <select id="setFontSel">
+              <option value="system">SF Pro (Default)</option>
+              <option value="rounded">Rounded</option>
+              <option value="mono">Monospace</option>
+              <option value="serif">Serif</option>
+            </select>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>Text Size</label>
+            <div class="seg seg-full" id="setSizeSeg">
+              <button data-sz="sm" type="button">S</button>
+              <button data-sz="md" type="button">M</button>
+              <button data-sz="lg" type="button">L</button>
+            </div>
+          </div>
+        </div>
+        <div class="set-row" style="margin-top:12px;">
+          <div>
+            <div class="set-lbl">Time Format</div>
+            <div class="set-sub">Switch calendar &amp; cards live</div>
+          </div>
+          <div class="seg" id="setTimeFmtSeg">
+            <button data-tfmt="12h" type="button">12h</button>
+            <button data-tfmt="24h" type="button">24h</button>
+          </div>
         </div>
       </div>
-      <button class="btn btn-primary btn-sm" id="saveCdBtn" style="width:100%;margin-bottom:14px;" type="button">Save Countdown</button>
 
-      <div class="card" style="background:var(--bg);margin-bottom:12px;">
-        <h3 style="margin:0 0 8px;font-size:13px;">Backup Data</h3>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-sm" id="exportBtn" type="button">Export JSON</button>
-          <button class="btn btn-sm" id="importBtn" type="button">Import JSON</button>
+      <!-- Gamification & Feel -->
+      <div class="set-group">
+        <div class="set-group-title">Gamification &amp; Feel</div>
+        <div class="set-row" id="togHapticsRow" style="cursor:pointer;">
+          <div>
+            <div class="set-lbl">Haptic Taps <button class="inline-test-btn" id="testHapticBtn" type="button">Test</button></div>
+            <div class="set-sub">iOS 18 Taptic tick on buttons &amp; tabs</div>
+          </div>
+          <div class="switch" id="swHaptics"></div>
+        </div>
+        <div class="set-row" id="togSoundRow" style="cursor:pointer;">
+          <div>
+            <div class="set-lbl">Sound Pops</div>
+            <div class="set-sub">Tiny subtle chime on check-offs</div>
+          </div>
+          <div class="switch" id="swSound"></div>
+        </div>
+        <div class="set-row" id="togSparkRow" style="cursor:pointer;">
+          <div>
+            <div class="set-lbl">Sparkle Bursts</div>
+            <div class="set-sub">Particles when completing tasks</div>
+          </div>
+          <div class="switch" id="swSpark"></div>
+        </div>
+        <div class="set-row" id="togMotionRow" style="cursor:pointer;border-bottom:none;padding-bottom:0;">
+          <div>
+            <div class="set-lbl">Slide &amp; Bounce Motion</div>
+            <div class="set-sub">0.25s tab slide &amp; growing active tab</div>
+          </div>
+          <div class="switch" id="swMotion"></div>
+        </div>
+      </div>
+
+      <!-- Header Countdown Pill -->
+      <div class="set-group">
+        <div class="set-group-title">Header Countdown Badge</div>
+        <div class="row-2">
+          <div class="field" style="margin-bottom:8px;">
+            <label>Label</label>
+            <input id="setCdLabel" placeholder="Gifted Exam" />
+          </div>
+          <div class="field" style="margin-bottom:8px;">
+            <label>Target Date</label>
+            <input type="date" id="setCdDate" />
+          </div>
+        </div>
+        <button class="btn btn-sm" id="saveCdBtn" style="width:100%;" type="button">Update Badge</button>
+      </div>
+
+      <!-- Data & Backup -->
+      <div class="set-group">
+        <div class="set-group-title">Data &amp; Backup</div>
+        <div class="muted" id="backupStatusLine" style="margin-bottom:10px;"></div>
+        <div class="modal-actions" style="margin-top:0;margin-bottom:10px;">
+          <button class="btn btn-primary btn-sm" id="exportBtn" style="flex:1;" type="button">Export JSON</button>
+          <button class="btn btn-sm" id="importBtn" style="flex:1;" type="button">Import JSON</button>
           <input type="file" id="importFile" accept=".json" style="display:none;" />
         </div>
+        <div class="modal-actions" style="margin-top:0;">
+          <button class="btn btn-sm" id="resetSampleBtn" style="flex:1;" type="button">Restore Sample</button>
+          <button class="btn btn-danger btn-sm" id="clearAllBtn" style="flex:1;" type="button">Reset App</button>
+        </div>
       </div>
+    </div>
+  </div>
 
-      <div class="card" style="background:var(--bg);margin-bottom:12px;">
-        <h3 style="margin:0 0 6px;font-size:13px;">Install on iPhone</h3>
-        <div class="muted" style="line-height:1.45;">Open your GitHub Pages link in Safari → <strong>Share → Add to Home Screen</strong>. Offline cache: <code>lockin-v3-0</code>.</div>
+  <!-- MODAL: 7-DAY BACKUP REMINDER POPUP -->
+  <div class="modal-bg" id="backupModal">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h2>Save a Backup</h2>
+        <button class="btn btn-ghost btn-sm" data-close="backupModal" type="button">Close</button>
       </div>
-
-      <div style="display:flex;gap:8px;">
-        <button class="btn btn-sm" style="flex:1;" id="resetSampleBtn" type="button">Restore Sample</button>
-        <button class="btn btn-danger btn-sm" style="flex:1;" id="clearAllBtn" type="button">Start Blank</button>
+      <p class="muted" id="backupModalSub" style="margin-top:0;font-size:13px;line-height:1.45;"></p>
+      <div class="modal-actions">
+        <button class="btn" id="backupLaterBtn" type="button">Later</button>
+        <button class="btn btn-primary" id="backupSaveNowBtn" style="flex:1;" type="button">Save JSON Backup</button>
       </div>
     </div>
   </div>

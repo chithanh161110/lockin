@@ -1,21 +1,65 @@
 (function () {
+  const STORAGE_KEY_V4 = 'lockin_v4_state';
   const STORAGE_KEY_V3 = 'lockin_v3_state';
   const STORAGE_KEY_V2 = 'lockin_v2_state';
+  const BACKUP_CYCLE_DAYS = 7;
+
+  const DEFAULT_SETTINGS = {
+    theme: 'midnight',
+    accent: '#7c5cff',
+    font: 'system',
+    size: 'md',
+    timeFormat: '12h',
+    haptics: true,
+    sound: false,
+    sparkles: true,
+    motion: true
+  };
+
+  const THEMES = [
+    { id: 'midnight', label: 'Midnight', meta: '#090b11', preview: 'linear-gradient(135deg,#090b11,#1e2540)' },
+    { id: 'oled',     label: 'OLED',     meta: '#000000', preview: 'linear-gradient(135deg,#000000,#18181f)' },
+    { id: 'emerald',  label: 'Emerald',  meta: '#07100e', preview: 'linear-gradient(135deg,#07100e,#173a31)' },
+    { id: 'sunset',   label: 'Sunset',   meta: '#120b14', preview: 'linear-gradient(135deg,#120b14,#47213a)' },
+    { id: 'nordic',   label: 'Nordic',   meta: '#0b1220', preview: 'linear-gradient(135deg,#0b1220,#1f365c)' },
+    { id: 'light',    label: 'Light',    meta: '#f3f5fa', preview: 'linear-gradient(135deg,#ffffff,#dce3f2)' }
+  ];
+
+  const ACCENTS = [
+    { hex: '#7c5cff', hex2: '#22d3ee' },
+    { hex: '#06b6d4', hex2: '#34d399' },
+    { hex: '#10b981', hex2: '#22d3ee' },
+    { hex: '#f43f5e', hex2: '#fb923c' },
+    { hex: '#f59e0b', hex2: '#f472b6' },
+    { hex: '#3b82f6', hex2: '#a78bfa' }
+  ];
 
   const CHANGELOG = [
     {
-      version: 'v0.3',
+      version: 'v0.4',
       date: 'Dec 25, 2026',
       latest: true,
+      title: 'Settings Overhaul, Haptics, Smart Suggest & Backups',
+      notes: [
+        'Redesigned Settings with 6 themes (incl. OLED & Light), accent colors, fonts, text size & gamification toggles.',
+        'Added iOS 18 native switch haptic taps (+ Test button) and optional Web Audio sound pops.',
+        'Added Edit "Just this day" vs "All repeating weeks" overrides on repeating slots.',
+        'Added Smart Pocket Suggest ranking tasks by deadline urgency & weekly goal deficit.',
+        'Added live 12h / 24h time format toggle across the whole app.',
+        'Added 7-day JSON backup reminder popup (triggers at ≤ 2 days left) + Settings status line.'
+      ]
+    },
+    {
+      version: 'v0.3',
+      date: 'Dec 25, 2026',
+      latest: false,
       title: '5-Tab Gamified UI, Long-Term Widget & Archive',
       notes: [
         'Added Long-Term tab for big deadline goals with sub-milestones & archive support.',
         'Added auto-swiping iOS-style Deadline Widget carousel on Home.',
         'Added Archive tab for completed/archived tasks plus this Updates Library.',
-        'Reordered bottom nav to Tasks · Long-Term · Home · Schedule · Archive with growing active tab.',
-        'Added direction-aware 0.25s sliding tab transitions with staged text/button reveal.',
-        'Fixed iPhone XS Max date/time pill alignment, overflow & zoom issues.',
-        'Added active pocket chip highlight + autofill flash on Start/End inputs.'
+        'Reordered bottom nav to Tasks · Long-Term · Home · Schedule · Archive with locked flex shell.',
+        'Fixed XS Max date/time pill alignment, spam-stacking bug & active pocket autofill flash.'
       ]
     },
     {
@@ -27,8 +71,7 @@
         'Separated Fixed Time Blocks, Auto-Generated Time Pockets & Task Pool.',
         'Added Home Planned vs Actual 7-day bar graph with weekly switching.',
         'Added Google Calendar-style Day/Week timeline with cross-midnight Sleep blocks.',
-        'Added repeating pocket assignments & created → deadline time-left bars.',
-        'Split codebase into modular files with offline service worker support.'
+        'Added repeating pocket assignments & created → deadline time-left bars.'
       ]
     },
     {
@@ -37,8 +80,7 @@
       latest: false,
       title: 'Initial Alpha Prototype',
       notes: [
-        'Single-file iOS web scheduler preloaded with weekday & weekend class blocks.',
-        'Added flexible noon nap shifter and early Focus lock prototype.'
+        'Single-file iOS web scheduler preloaded with weekday & weekend class blocks.'
       ]
     }
   ];
@@ -84,11 +126,6 @@
     const hr = h % 12 === 0 ? 12 : h % 12;
     return m === 0 ? `${hr}${ap}` : `${hr}:${pad(m)}${ap}`;
   }
-  function fmtHrLbl(h) {
-    if (h === 0) return '12a';
-    if (h === 12) return '12p';
-    return h < 12 ? `${h}a` : `${h - 12}p`;
-  }
   function fmtDur(min) {
     const m = Math.max(0, Math.round(min));
     if (m < 60) return `${m}m`;
@@ -120,6 +157,10 @@
     return {
       countdownLabel: 'Gifted Exam',
       countdownDate: examEnd,
+      settings: { ...DEFAULT_SETTINGS },
+      lastBackupAt: tk,
+      backupDismissedOn: '',
+      slotOverrides: {},
       blocks: [
         { id: 'b_sleep',  title: 'Sleep', start: '23:00', end: '06:30', type: 'permanent', days: [0,1,2,3,4,5,6], style: 'sleep' },
         { id: 'b_sch1',   title: 'School (Morning)', start: '07:00', end: '12:00', type: 'permanent', days: [1,2,3,4,5], style: 'school' },
@@ -185,6 +226,10 @@
     return {
       countdownLabel: 'Goal',
       countdownDate: addDays(todayKey(), 60),
+      settings: { ...DEFAULT_SETTINGS },
+      lastBackupAt: todayKey(),
+      backupDismissedOn: '',
+      slotOverrides: {},
       blocks: [], tasks: [], slots: [], logs: {}
     };
   }
@@ -194,13 +239,15 @@
     if (!Array.isArray(parsed.tasks)) parsed.tasks = [];
     if (!Array.isArray(parsed.slots)) parsed.slots = [];
     if (!parsed.logs || typeof parsed.logs !== 'object') parsed.logs = {};
+    if (!parsed.slotOverrides || typeof parsed.slotOverrides !== 'object') parsed.slotOverrides = {};
+    parsed.settings = { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) };
+    if (!parsed.lastBackupAt) parsed.lastBackupAt = todayKey();
+    if (typeof parsed.backupDismissedOn !== 'string') parsed.backupDismissedOn = '';
+
     parsed.tasks.forEach((t) => {
       if (typeof t.archived !== 'boolean') t.archived = false;
       if (!Array.isArray(t.milestones)) t.milestones = [];
-      // Smooth v0.2 -> v0.3 upgrade: permanent tasks with deadlines become Long-Term Goals
-      if (fromV2 && t.kind === 'permanent' && t.deadline) {
-        t.kind = 'longterm';
-      }
+      if (fromV2 && t.kind === 'permanent' && t.deadline) t.kind = 'longterm';
       if (t.kind === 'temporary' && t.done && !t.archived) {
         t.archivedAt = t.archivedAt || t.doneAt || todayKey();
       }
@@ -210,12 +257,18 @@
 
   function loadState() {
     try {
+      const v4 = localStorage.getItem(STORAGE_KEY_V4);
+      if (v4) return normalizeState(JSON.parse(v4), false);
       const v3 = localStorage.getItem(STORAGE_KEY_V3);
-      if (v3) return normalizeState(JSON.parse(v3), false);
+      if (v3) {
+        const migrated = normalizeState(JSON.parse(v3), false);
+        localStorage.setItem(STORAGE_KEY_V4, JSON.stringify(migrated));
+        return migrated;
+      }
       const v2 = localStorage.getItem(STORAGE_KEY_V2);
       if (v2) {
         const migrated = normalizeState(JSON.parse(v2), true);
-        localStorage.setItem(STORAGE_KEY_V3, JSON.stringify(migrated));
+        localStorage.setItem(STORAGE_KEY_V4, JSON.stringify(migrated));
         return migrated;
       }
       return buildSampleState();
@@ -256,24 +309,28 @@
   window.LockIn = {
     HOUR_PX: 64,
     WK_HOUR_PX: 44,
+    BACKUP_CYCLE_DAYS,
     TAB_ORDER: ['tasks', 'longterm', 'home', 'schedule', 'archive'],
     MON_FIRST: [1, 2, 3, 4, 5, 6, 0],
     DOW_LABELS: ['S', 'M', 'T', 'W', 'T', 'F', 'S'],
     DOW_SHORT: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
     SWATCHES: ['#a78bfa', '#22d3ee', '#f472b6', '#34d399', '#fbbf24', '#fb923c', '#60a5fa', '#f87171'],
     BLOCK_STYLES: {
-      school:   { color: '#60a5fa', bg: 'rgba(96, 165, 250, 0.16)', text: '#dbeafe' },
-      extra:    { color: '#fb923c', bg: 'rgba(251, 146, 60, 0.16)', text: '#ffedd5' },
-      sleep:    { color: '#818cf8', bg: 'rgba(99, 102, 241, 0.14)', text: '#c7d2fe' },
-      nap:      { color: '#fbbf24', bg: 'rgba(251, 191, 36, 0.14)', text: '#fef3c7' },
-      life:     { color: '#34d399', bg: 'rgba(52, 211, 153, 0.14)', text: '#d1fae5' },
-      personal: { color: '#f472b6', bg: 'rgba(244, 114, 182, 0.16)', text: '#fce7f3' }
+      school:   { color: '#60a5fa', bg: 'rgba(96, 165, 250, 0.16)', text: 'inherit' },
+      extra:    { color: '#fb923c', bg: 'rgba(251, 146, 60, 0.16)', text: 'inherit' },
+      sleep:    { color: '#818cf8', bg: 'rgba(99, 102, 241, 0.14)', text: 'inherit' },
+      nap:      { color: '#fbbf24', bg: 'rgba(251, 191, 36, 0.15)', text: 'inherit' },
+      life:     { color: '#34d399', bg: 'rgba(52, 211, 153, 0.15)', text: 'inherit' },
+      personal: { color: '#f472b6', bg: 'rgba(244, 114, 182, 0.16)', text: 'inherit' }
     },
+    DEFAULT_SETTINGS,
+    THEMES,
+    ACCENTS,
     CHANGELOG,
 
     state: loadState(),
     save() {
-      try { localStorage.setItem(STORAGE_KEY_V3, JSON.stringify(this.state)); } catch {}
+      try { localStorage.setItem(STORAGE_KEY_V4, JSON.stringify(this.state)); } catch {}
     },
     replaceState(next) {
       this.state = normalizeState(next, false);
@@ -283,7 +340,36 @@
     blankState,
 
     pad, todayKey, parseKey, addDays, dayDiff, dowOf, mondayOf,
-    fmtShortDate, toMin, toHHMM, fmt12, fmtHrLbl, fmtDur, fmtHrsCompact, esc, hexToRgba,
+    fmtShortDate, toMin, toHHMM, fmt12, fmtDur, fmtHrsCompact, esc, hexToRgba,
+
+    // Live 12h / 24h formatting
+    fmtTime(hhmm) {
+      if (this.state.settings && this.state.settings.timeFormat === '24h') {
+        const [h, m] = (hhmm || '00:00').split(':').map(Number);
+        return `${pad(h || 0)}:${pad(m || 0)}`;
+      }
+      return fmt12(hhmm);
+    },
+    fmtHrLbl(h) {
+      if (this.state.settings && this.state.settings.timeFormat === '24h') return pad(h);
+      if (h === 0) return '12a';
+      if (h === 12) return '12p';
+      return h < 12 ? `${h}a` : `${h - 12}p`;
+    },
+
+    getBackupStatus() {
+      const tk = todayKey();
+      const last = this.state.lastBackupAt || tk;
+      const daysSince = Math.max(0, dayDiff(last, tk));
+      const daysLeft = BACKUP_CYCLE_DAYS - daysSince;
+      return {
+        lastAt: last,
+        daysSince,
+        daysLeft,
+        needsReminder: daysLeft <= 2,
+        overdue: daysLeft < 0
+      };
+    },
 
     isTaskActive(t) {
       if (t.archived) return false;
@@ -322,15 +408,31 @@
 
     getSlotSegments(dateKey) {
       const segs = [];
+      const overrides = this.state.slotOverrides || {};
       this.state.slots.forEach((sl) => {
         if (!slotAppliesOn(sl, dateKey)) return;
-        const task = this.state.tasks.find((t) => t.id === sl.taskId && !t.archived);
+        const ovKey = `${sl.id}__${dateKey}`;
+        const ov = overrides[ovKey];
+        if (ov && ov.skipped) return;
+
+        const useTaskId = (ov && ov.taskId) ? ov.taskId : sl.taskId;
+        const useStart = (ov && ov.start) ? ov.start : sl.start;
+        const useEnd = (ov && ov.end) ? ov.end : sl.end;
+
+        const task = this.state.tasks.find((t) => t.id === useTaskId && !t.archived);
         if (!task) return;
-        const s = toMin(sl.start);
-        const e = toMin(sl.end);
+        const s = toMin(useStart);
+        const e = toMin(useEnd);
         if (e <= s) return;
-        const logKey = `${sl.id}__${dateKey}`;
-        segs.push({ startMin: s, endMin: e, slot: sl, task, logKey, log: this.state.logs[logKey] || null });
+        segs.push({
+          startMin: s,
+          endMin: e,
+          slot: sl,
+          task,
+          logKey: ovKey,
+          log: this.state.logs[ovKey] || null,
+          isOverride: !!ov
+        });
       });
       return segs.sort((a, b) => a.startMin - b.startMin);
     },
@@ -347,6 +449,65 @@
       });
       if (1440 - cursor >= 10) pockets.push({ startMin: cursor, endMin: 1440 });
       return pockets;
+    },
+
+    suggestTaskForPocket(dateKey, pocketStartMin, pocketEndMin) {
+      const candidates = this.state.tasks.filter((t) => this.isTaskActive(t));
+      if (!candidates.length) return null;
+
+      const tk = todayKey();
+      const weekKeys = this.getWeekKeys(Math.round(dayDiff(mondayOf(tk), mondayOf(dateKey)) / 7));
+      const pocketDur = Math.max(10, pocketEndMin - pocketStartMin);
+
+      let best = null;
+      candidates.forEach((t) => {
+        let score = 0;
+        const reasons = [];
+
+        if (t.deadline) {
+          const left = dayDiff(tk, t.deadline);
+          if (left < 0) { score += 120; reasons.push(`Overdue ${Math.abs(left)}d`); }
+          else if (left === 0) { score += 100; reasons.push('Due today'); }
+          else if (left <= 3) { score += 80; reasons.push(`${left}d left`); }
+          else if (left <= 7) { score += 55; reasons.push(`${left}d left`); }
+          else if (left <= 14) { score += 35; reasons.push(`${left}d left`); }
+          else if (left <= 30) { score += 20; reasons.push(`${left}d left`); }
+          else if (left <= 75) { score += 12; reasons.push(`${left}d left`); }
+        }
+
+        if ((t.kind === 'longterm' || t.kind === 'permanent') && t.weeklyGoalMin > 0) {
+          let doneMin = 0;
+          Object.values(this.state.logs).forEach((l) => {
+            if (l && l.done && l.taskId === t.id && weekKeys.includes(l.date)) doneMin += Number(l.actualMin) || 0;
+          });
+          const deficit = t.weeklyGoalMin - doneMin;
+          if (deficit > 0) {
+            score += Math.round(Math.min(1, deficit / t.weeklyGoalMin) * 65);
+            reasons.push(`${fmtHrsCompact(deficit)} behind wk goal`);
+          }
+        }
+
+        if (t.kind === 'temporary' && t.estMin && t.estMin <= pocketDur) {
+          score += 18;
+          reasons.push(`fits in ${fmtDur(t.estMin)}`);
+        }
+
+        if (t.kind === 'longterm') score += 5;
+        else if (t.kind === 'temporary') score += 3;
+        else score += 1;
+
+        const prefDur = t.estMin ? Math.min(pocketDur, Math.max(15, t.estMin)) : pocketDur;
+        if (!best || score > best.score) {
+          best = {
+            task: t,
+            score,
+            fitMin: prefDur,
+            reason: reasons.length ? reasons.slice(0, 2).join(' · ') : 'Active task ready to schedule'
+          };
+        }
+      });
+
+      return best;
     },
 
     getDayStats(dateKey) {

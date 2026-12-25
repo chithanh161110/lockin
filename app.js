@@ -33,12 +33,65 @@
   let editBlockId = null;
   let editTaskId = null;
   let editSlotId = null;
+  let editSlotDateKey = E.todayKey();
   let editLogKey = null;
   let draftMilestones = [];
   let pickedTaskColor = E.SWATCHES[0];
-  let activePocketRange = null; // { s: 'HH:MM', e: 'HH:MM' }
+  let activePocketRange = null;
 
-  // Toast
+  // APPLY APPEARANCE SETTINGS LIVE
+  function applySettingsToDOM() {
+    const s = E.state.settings || E.DEFAULT_SETTINGS;
+    const root = document.documentElement;
+    root.setAttribute('data-theme', s.theme || 'midnight');
+    root.setAttribute('data-font', s.font || 'system');
+    root.setAttribute('data-size', s.size || 'md');
+    root.setAttribute('data-motion', s.motion === false ? 'off' : 'on');
+
+    const accObj = E.ACCENTS.find((a) => a.hex === s.accent) || E.ACCENTS[0];
+    root.style.setProperty('--accent', accObj.hex);
+    root.style.setProperty('--accent-2', accObj.hex2);
+    root.style.setProperty('--accent-soft', E.hexToRgba(accObj.hex, s.theme === 'light' ? 0.14 : 0.18));
+
+    const themeObj = E.THEMES.find((t) => t.id === s.theme) || E.THEMES[0];
+    const meta = document.getElementById('metaThemeColor');
+    if (meta) meta.setAttribute('content', themeObj.meta);
+  }
+
+  // HAPTICS (iOS 18 native <input type="checkbox" switch> trick)
+  function haptic(force = false) {
+    if (!force && (!E.state.settings || !E.state.settings.haptics)) return;
+    try {
+      const lbl = document.getElementById('hapticLabel');
+      if (lbl) lbl.click();
+    } catch {}
+  }
+
+  // SOUND POP (optional Web Audio feedback)
+  let audioCtx = null;
+  function playPopSound() {
+    if (!E.state.settings || !E.state.settings.sound) return;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(580, now);
+      osc.frequency.exponentialRampToValueAtTime(860, now + 0.08);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    } catch {}
+  }
+
+  // TOAST
   let toastTimer;
   function toast(msg, actLabel, actFn) {
     const el = document.getElementById('toast');
@@ -56,8 +109,9 @@
     toastTimer = setTimeout(() => el.classList.remove('show'), 3300);
   }
 
-  // Gamified micro-sparkle burst on check-off
+  // SPARKLE BURST
   function burst(el, color = '#34d399') {
+    if (!E.state.settings || E.state.settings.sparkles === false) return;
     if (!el || !el.getBoundingClientRect) return;
     const rect = el.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
@@ -89,6 +143,7 @@
   }
 
   function toggleSlotDone(seg, sourceEl) {
+    haptic();
     if (seg.log && seg.log.done) {
       delete E.state.logs[seg.logKey];
       E.save();
@@ -105,10 +160,56 @@
         done: true
       };
       E.save();
+      playPopSound();
       if (sourceEl) burst(sourceEl, seg.task.color || '#34d399');
       renderAll();
       toast(`Logged ${E.fmtDur(planned)}`, 'Edit min', () => openLogModal(seg.logKey));
     }
+  }
+
+  // BACKUP REMINDER & EXPORT
+  function renderBackupStatus() {
+    const b = E.getBackupStatus();
+    const dot = document.getElementById('settingsDot');
+    if (dot) dot.style.display = b.needsReminder ? 'block' : 'none';
+
+    const line = document.getElementById('backupStatusLine');
+    if (line) {
+      const sinceTxt = b.daysSince === 0 ? 'Today' : `${b.daysSince}d ago`;
+      const leftTxt = b.daysLeft > 0 ? `${b.daysLeft}d left` : b.daysLeft === 0 ? 'Due today' : `Overdue ${Math.abs(b.daysLeft)}d`;
+      line.textContent = `Last backup: ${sinceTxt} (${E.fmtShortDate(b.lastAt)}) · ${leftTxt}`;
+      line.style.color = b.needsReminder ? 'var(--amber)' : '';
+    }
+  }
+
+  function performExportBackup() {
+    const blob = new Blob([JSON.stringify(E.state, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `lockin-v4-backup-${E.todayKey()}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+
+    E.state.lastBackupAt = E.todayKey();
+    E.state.backupDismissedOn = '';
+    E.save();
+    closeModal('backupModal');
+    renderBackupStatus();
+    haptic();
+    toast('Backup saved! Next reminder in 7 days.');
+  }
+
+  function maybeShowBackupPopup() {
+    const b = E.getBackupStatus();
+    if (!b.needsReminder) return;
+    if (E.state.backupDismissedOn === E.todayKey()) return;
+    const msg = b.daysLeft > 0
+      ? `Only ${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} left on your weekly backup cycle (last saved ${b.daysSince}d ago). Save a quick JSON copy to Files/iCloud Drive so your schedule is always safe.`
+      : b.daysLeft === 0
+        ? `Your 7-day backup is due today (last saved ${b.daysSince}d ago). Save a JSON copy so you never lose your progress.`
+        : `Your weekly backup is overdue by ${Math.abs(b.daysLeft)}d. Save a JSON copy to Files/iCloud Drive now.`;
+    document.getElementById('backupModalSub').textContent = msg;
+    openModal('backupModal');
   }
 
   // HEADER
@@ -124,9 +225,10 @@
     } else {
       document.getElementById('countdownDays').textContent = '—';
     }
+    renderBackupStatus();
   }
 
-  // HOME: iOS PHOTO-WIDGET DEADLINE CAROUSEL
+  // HOME DEADLINE WIDGET CAROUSEL
   function startCarouselAuto() {
     clearInterval(carouselTimer);
     if (carouselCount <= 1) return;
@@ -136,8 +238,7 @@
       const track = document.getElementById('dlCarousel');
       if (!track || !track.clientWidth) return;
       carouselIdx = (carouselIdx + 1) % carouselCount;
-      const slideW = track.clientWidth + 10;
-      track.scrollTo({ left: carouselIdx * slideW, behavior: 'smooth' });
+      track.scrollTo({ left: carouselIdx * (track.clientWidth + 10), behavior: 'smooth' });
       updateCarouselDots();
     }, 4200);
   }
@@ -182,11 +283,11 @@
       const dl = E.deadlineMeta(t);
       const ms = t.milestones || [];
       const msDone = ms.filter((m) => m.done).length;
-      const bg = `linear-gradient(135deg, ${E.hexToRgba(t.color, 0.34)} 0%, #141928 85%)`;
+      const bg = `linear-gradient(135deg, ${E.hexToRgba(t.color, 0.42)} 0%, #141928 85%)`;
       const numTxt = dl.leftDays < 0 ? `${Math.abs(dl.leftDays)}d` : dl.leftDays === 0 ? '0d' : `${dl.leftDays}d`;
       const lblTxt = dl.leftDays < 0 ? 'Overdue' : dl.leftDays === 0 ? 'Today!' : 'Left';
       return `
-        <div class="dl-widget-slide" data-go-lt="${E.esc(t.id)}" style="background:${bg};border-color:${E.hexToRgba(t.color, 0.45)}">
+        <div class="dl-widget-slide" data-go-lt="${E.esc(t.id)}" style="background:${bg};border-color:${E.hexToRgba(t.color, 0.5)}">
           <div class="dlw-top">
             <div style="min-width:0;">
               <div class="dlw-kicker">Long-Term Deadline</div>
@@ -215,6 +316,7 @@
     });
     dotsEl.querySelectorAll('[data-dot]').forEach((dot) => {
       dot.onclick = () => {
+        haptic();
         carouselIdx = Number(dot.dataset.dot);
         carouselPauseUntil = Date.now() + 7000;
         track.scrollTo({ left: carouselIdx * (track.clientWidth + 10), behavior: 'smooth' });
@@ -256,7 +358,7 @@
         <div style="min-width:0;">
           <div class="live-tag">● Active Assigned Task</div>
           <div class="live-title">${E.esc(activeSlot.task.title)}</div>
-          <div class="live-meta">${E.fmt12(E.toHHMM(activeSlot.startMin))}–${E.fmt12(E.toHHMM(activeSlot.endMin))} · ${E.fmtDur(activeSlot.endMin - nowMin)} left</div>
+          <div class="live-meta">${E.fmtTime(E.toHHMM(activeSlot.startMin))}–${E.fmtTime(E.toHHMM(activeSlot.endMin))} · ${E.fmtDur(activeSlot.endMin - nowMin)} left</div>
         </div>
         <button class="btn btn-primary btn-sm" id="homeCheckActive" type="button">${activeSlot.log && activeSlot.log.done ? 'Done ✓' : 'Tick Done'}</button>
       `;
@@ -268,7 +370,7 @@
         <div style="min-width:0;">
           <div class="live-tag" style="color:${st.color}">● Fixed Block</div>
           <div class="live-title">${E.esc(activeFixed.block.title)}</div>
-          <div class="live-meta">${E.fmt12(E.toHHMM(activeFixed.startMin))}–${E.fmt12(E.toHHMM(activeFixed.endMin))} · ${E.fmtDur(activeFixed.endMin - nowMin)} left</div>
+          <div class="live-meta">${E.fmtTime(E.toHHMM(activeFixed.startMin))}–${E.fmtTime(E.toHHMM(activeFixed.endMin))} · ${E.fmtDur(activeFixed.endMin - nowMin)} left</div>
         </div>
         <button class="btn btn-sm" id="homePeekSched" type="button">Calendar</button>
       `;
@@ -280,11 +382,14 @@
         <div style="min-width:0;">
           <div class="live-tag pocket">● ${isNow ? 'Open Pocket Now' : `Next Pocket in ${E.fmtDur(nextPocket.startMin - nowMin)}`}</div>
           <div class="live-title">${E.fmtDur(nextPocket.endMin - start)} free window</div>
-          <div class="live-meta">${E.fmt12(E.toHHMM(nextPocket.startMin))} – ${E.fmt12(E.toHHMM(nextPocket.endMin))}</div>
+          <div class="live-meta">${E.fmtTime(E.toHHMM(nextPocket.startMin))} – ${E.fmtTime(E.toHHMM(nextPocket.endMin))}</div>
         </div>
         <button class="btn btn-primary btn-sm" id="homeSlotNow" type="button">Assign</button>
       `;
-      document.getElementById('homeSlotNow').onclick = () => openSlotModal(null, tk, E.toHHMM(nextPocket.startMin), E.toHHMM(nextPocket.endMin));
+      document.getElementById('homeSlotNow').onclick = () => {
+        haptic();
+        openSlotModal(null, tk, E.toHHMM(nextPocket.startMin), E.toHHMM(nextPocket.endMin));
+      };
     } else {
       liveEl.innerHTML = `<div><div class="live-tag">All Wrapped</div><div class="live-title">Rest up for tomorrow</div></div>`;
     }
@@ -318,7 +423,7 @@
       `;
     }).join('');
     chart.querySelectorAll('.chart-col').forEach((col) => {
-      col.onclick = () => { homeSelectedDayKey = col.dataset.dk; renderHome(); };
+      col.onclick = () => { haptic(); homeSelectedDayKey = col.dataset.dk; renderHome(); };
     });
 
     const selStat = dayStats.find((x) => x.dk === homeSelectedDayKey) || dayStats[0];
@@ -369,8 +474,8 @@
           <div class="chk-row ${done ? 'done' : ''}">
             <button class="chk-box ${done ? 'checked' : ''}" data-htog="${E.esc(s.logKey)}" type="button">${done ? '✓' : ''}</button>
             <div class="chk-info">
-              <div class="chk-title">${E.esc(s.task.title)}</div>
-              <div class="chk-meta">${E.fmt12(E.toHHMM(s.startMin))}–${E.fmt12(E.toHHMM(s.endMin))} · ${E.fmtDur(s.endMin - s.startMin)}${s.slot.repeat !== 'none' ? ' · ↻' : ''}</div>
+              <div class="chk-title">${E.esc(s.task.title)}${s.isOverride ? ' · <span style="color:var(--accent-2);font-size:10px;">edited</span>' : ''}</div>
+              <div class="chk-meta">${E.fmtTime(E.toHHMM(s.startMin))}–${E.fmtTime(E.toHHMM(s.endMin))} · ${E.fmtDur(s.endMin - s.startMin)}${s.slot.repeat !== 'none' ? ' · ↻' : ''}</div>
             </div>
             ${done ? `<button class="edit-min-pill" data-hlog="${E.esc(s.logKey)}" type="button">${E.fmtDur(s.log.actualMin)} · edit</button>` : ''}
           </div>
@@ -388,7 +493,7 @@
     }
   }
 
-  // TAB 0: TASKS (Temporary To-Dos + Ongoing Habits)
+  // TAB 0: TASKS
   function renderTasks() {
     document.getElementById('taskFilterSeg').querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', b.dataset.tf === taskFilter);
@@ -421,7 +526,7 @@
     }
   }
 
-  // TAB 1: LONG-TERM GOALS
+  // TAB 1: LONG-TERM
   function renderLongTerm() {
     const goals = E.state.tasks
       .filter((t) => t.kind === 'longterm' && !t.archived)
@@ -433,12 +538,10 @@
       });
     const weekKeys = E.getWeekKeys(0);
     const el = document.getElementById('longtermContainer');
-
     if (!goals.length) {
       el.innerHTML = `<div class="empty-box">No long-term goals yet.<br/>Tap <strong>+ Goal</strong> to add big deadlines like exams or uni apps!</div>`;
       return;
     }
-
     el.innerHTML = goals.map((t) => renderTaskCard(t, weekKeys, true)).join('');
     bindTaskCardEvents(el);
   }
@@ -511,7 +614,7 @@
             <button class="btn btn-ghost btn-sm" data-tedit="${E.esc(t.id)}" type="button">Edit</button>
             ${(isLtView || t.kind === 'permanent') ? `<button class="btn btn-ghost btn-sm" data-tarch="${E.esc(t.id)}" type="button">Archive</button>` : ''}
           </div>
-          <button class="btn btn-sm" style="border-color:${E.hexToRgba(t.color, 0.5)};color:#fff;" data-tslot="${E.esc(t.id)}" type="button">+ Slot</button>
+          <button class="btn btn-sm" style="border-color:${E.hexToRgba(t.color, 0.5)};color:var(--text);" data-tslot="${E.esc(t.id)}" type="button">+ Slot</button>
         </div>
       </div>
     `;
@@ -523,6 +626,8 @@
         e.stopPropagation();
         const t = E.state.tasks.find((x) => x.id === btn.dataset.tchk);
         if (!t || t.kind !== 'temporary') return;
+        haptic();
+        playPopSound();
         t.done = true;
         t.doneAt = E.todayKey();
         t.archived = true;
@@ -540,6 +645,7 @@
         e.stopPropagation();
         const t = E.state.tasks.find((x) => x.id === btn.dataset.tarch);
         if (!t) return;
+        haptic();
         t.archived = true;
         t.archivedAt = E.todayKey();
         E.save();
@@ -562,16 +668,21 @@
         if (!m) return;
         m.done = !m.done;
         E.save();
-        if (m.done) burst(row.querySelector('.ms-chk'), t.color || '#34d399');
+        haptic();
+        if (m.done) {
+          playPopSound();
+          burst(row.querySelector('.ms-chk'), t.color || '#34d399');
+        }
         renderAll();
       };
     });
     root.querySelectorAll('[data-tedit]').forEach((el) => {
-      el.onclick = () => openTaskModal(el.dataset.tedit);
+      el.onclick = () => { haptic(); openTaskModal(el.dataset.tedit); };
     });
     root.querySelectorAll('[data-tslot]').forEach((btn) => {
       btn.onclick = (e) => {
         e.stopPropagation();
+        haptic();
         openSlotModal(null, E.todayKey(), '', '', false, btn.dataset.tslot);
       };
     });
@@ -598,7 +709,7 @@
       </button>
     `).join('');
     strip.querySelectorAll('.day-btn').forEach((btn) => {
-      btn.onclick = () => { schedDateKey = btn.dataset.dk; renderSchedule(); };
+      btn.onclick = () => { haptic(); schedDateKey = btn.dataset.dk; renderSchedule(); };
     });
 
     document.getElementById('dayViewWrap').style.display = schedView === 'day' ? 'block' : 'none';
@@ -630,13 +741,13 @@
       const height = Math.max(16, (dur / 60) * E.HOUR_PX - 2);
       html += `
         <div class="ev ev-fixed ${f.block.style === 'sleep' ? 'sleep-ev' : ''} ${height < 36 ? 'compact' : ''}"
-             style="top:${top}px;height:${height}px;background:${st.bg};border-left-color:${st.color};color:${st.text}"
+             style="top:${top}px;height:${height}px;background:${st.bg};border-left-color:${st.color};color:var(--text)"
              data-bid="${E.esc(f.block.id)}">
           <div class="ev-row">
             <span class="ev-title">${E.esc(f.block.title)}${f.cont ? ' (cont.)' : ''}</span>
             <span class="ev-badge">${f.block.type === 'permanent' ? 'Perm' : 'Temp'}</span>
           </div>
-          <div class="ev-sub">${E.fmt12(E.toHHMM(f.startMin))}–${E.fmt12(E.toHHMM(f.endMin))} · ${E.fmtDur(dur)}</div>
+          <div class="ev-sub">${E.fmtTime(E.toHHMM(f.startMin))}–${E.fmtTime(E.toHHMM(f.endMin))} · ${E.fmtDur(dur)}</div>
         </div>
       `;
     });
@@ -645,14 +756,15 @@
       const dur = s.endMin - s.startMin;
       const top = (s.startMin / 60) * E.HOUR_PX + 1;
       const height = Math.max(18, (dur / 60) * E.HOUR_PX - 2);
+      const flags = `${s.slot.repeat !== 'none' ? ' ↻' : ''}${s.isOverride ? ' •' : ''}`;
       html += `
         <div class="ev ev-slot ${height < 38 ? 'compact' : ''} ${done ? 'done' : ''}"
              style="top:${top}px;height:${height}px;border-color:${s.task.color};background:${E.hexToRgba(s.task.color, 0.2)}"
              data-sid="${E.esc(s.slot.id)}">
           <button class="ev-chk ${done ? 'checked' : ''}" data-schk="${E.esc(s.logKey)}" type="button">${done ? '✓' : ''}</button>
           <div class="ev-slot-body">
-            <div class="ev-title">${E.esc(s.task.title)}${s.slot.repeat !== 'none' ? ' ↻' : ''}</div>
-            <div class="ev-sub">${E.fmt12(E.toHHMM(s.startMin))}–${E.fmt12(E.toHHMM(s.endMin))} · ${done ? `${E.fmtDur(s.log.actualMin)} logged` : E.fmtDur(dur)}</div>
+            <div class="ev-title">${E.esc(s.task.title)}${flags}</div>
+            <div class="ev-sub">${E.fmtTime(E.toHHMM(s.startMin))}–${E.fmtTime(E.toHHMM(s.endMin))} · ${done ? `${E.fmtDur(s.log.actualMin)} logged` : E.fmtDur(dur)}</div>
           </div>
         </div>
       `;
@@ -664,10 +776,13 @@
     canvas.innerHTML = html;
 
     canvas.querySelectorAll('[data-ps]').forEach((el) => {
-      el.onclick = () => openSlotModal(null, schedDateKey, E.toHHMM(Number(el.dataset.ps)), E.toHHMM(Number(el.dataset.pe)), true);
+      el.onclick = () => {
+        haptic();
+        openSlotModal(null, schedDateKey, E.toHHMM(Number(el.dataset.ps)), E.toHHMM(Number(el.dataset.pe)), true);
+      };
     });
     canvas.querySelectorAll('[data-bid]').forEach((el) => {
-      el.onclick = () => openBlockModal(el.dataset.bid);
+      el.onclick = () => { haptic(); openBlockModal(el.dataset.bid); };
     });
     canvas.querySelectorAll('[data-schk]').forEach((btn) => {
       btn.onclick = (e) => {
@@ -677,7 +792,7 @@
       };
     });
     canvas.querySelectorAll('[data-sid]').forEach((el) => {
-      el.onclick = () => openSlotModal(el.dataset.sid, schedDateKey);
+      el.onclick = () => { haptic(); openSlotModal(el.dataset.sid, schedDateKey); };
     });
 
     if (!didAutoScrollTimeline) {
@@ -697,7 +812,7 @@
       </button>
     `).join('');
     head.querySelectorAll('[data-wkd]').forEach((b) => {
-      b.onclick = () => { schedDateKey = b.dataset.wkd; schedView = 'day'; renderSchedule(); };
+      b.onclick = () => { haptic(); schedDateKey = b.dataset.wkd; schedView = 'day'; renderSchedule(); };
     });
 
     let timesHtml = '<div class="wk-times">';
@@ -711,13 +826,13 @@
         const st = E.BLOCK_STYLES[f.block.style] || E.BLOCK_STYLES.school;
         const top = (f.startMin / 60) * E.WK_HOUR_PX;
         const h = Math.max(6, ((f.endMin - f.startMin) / 60) * E.WK_HOUR_PX - 1);
-        inner += `<div class="wk-ev" style="top:${top}px;height:${h}px;background:${st.bg};border-left:2px solid ${st.color};color:${st.text}">${E.esc(f.block.title.slice(0, 6))}</div>`;
+        inner += `<div class="wk-ev" style="top:${top}px;height:${h}px;background:${st.bg};border-left:2px solid ${st.color};color:var(--text)">${E.esc(f.block.title.slice(0, 6))}</div>`;
       });
       E.getSlotSegments(dk).forEach((s) => {
         const top = (s.startMin / 60) * E.WK_HOUR_PX;
         const h = Math.max(7, ((s.endMin - s.startMin) / 60) * E.WK_HOUR_PX - 1);
         const done = !!(s.log && s.log.done);
-        inner += `<div class="wk-ev" style="top:${top}px;height:${h}px;background:${E.hexToRgba(s.task.color, done ? 0.42 : 0.25)};border:1px solid ${s.task.color};color:#fff">${E.esc(s.task.title.slice(0, 6))}</div>`;
+        inner += `<div class="wk-ev" style="top:${top}px;height:${h}px;background:${E.hexToRgba(s.task.color, done ? 0.42 : 0.25)};border:1px solid ${s.task.color};color:var(--text)">${E.esc(s.task.title.slice(0, 6))}</div>`;
       });
       return `<div class="wk-col" data-wkc="${dk}">${inner}</div>`;
     }).join('');
@@ -725,7 +840,7 @@
     const grid = document.getElementById('weekGrid');
     grid.innerHTML = timesHtml + colsHtml;
     grid.querySelectorAll('[data-wkc]').forEach((col) => {
-      col.onclick = () => { schedDateKey = col.dataset.wkc; schedView = 'day'; renderSchedule(); };
+      col.onclick = () => { haptic(); schedDateKey = col.dataset.wkc; schedView = 'day'; renderSchedule(); };
     });
     document.getElementById('weekScroll').scrollTop = 6 * E.WK_HOUR_PX;
   }
@@ -802,6 +917,7 @@
       btn.onclick = () => {
         const t = E.state.tasks.find((x) => x.id === btn.dataset.restore);
         if (!t) return;
+        haptic();
         t.archived = false;
         t.archivedAt = '';
         if (t.kind === 'temporary') { t.done = false; t.doneAt = ''; }
@@ -817,17 +933,18 @@
         E.state.tasks = E.state.tasks.filter((x) => x.id !== id);
         E.state.slots = E.state.slots.filter((s) => s.taskId !== id);
         E.save();
+        haptic();
         renderAll();
         toast('Deleted permanently');
       };
     });
   }
 
-  // MODALS
+  // MODALS: TIME BLOCK
   function buildDowChips(containerId, selectedArr) {
     const el = document.getElementById(containerId);
     el.innerHTML = E.MON_FIRST.map((dow) => `<button type="button" class="dow-chip ${selectedArr.includes(dow) ? 'on' : ''}" data-dow="${dow}">${E.DOW_LABELS[dow]}</button>`).join('');
-    el.querySelectorAll('.dow-chip').forEach((c) => { c.onclick = () => c.classList.toggle('on'); });
+    el.querySelectorAll('.dow-chip').forEach((c) => { c.onclick = () => { haptic(); c.classList.toggle('on'); }; });
   }
   function readDowChips(containerId) {
     return [...document.getElementById(containerId).querySelectorAll('.dow-chip.on')].map((c) => Number(c.dataset.dow));
@@ -872,7 +989,7 @@
     openModal('blockModal');
   }
 
-  document.getElementById('addBlockBtn').onclick = () => openBlockModal(null);
+  document.getElementById('addBlockBtn').onclick = () => { haptic(); openBlockModal(null); };
   document.getElementById('blkSaveBtn').onclick = () => {
     const title = document.getElementById('blkTitle').value.trim();
     const start = document.getElementById('blkStart').value;
@@ -898,12 +1015,14 @@
       toast('Time block added');
     }
     E.save();
+    haptic();
     closeModal('blockModal');
     renderAll();
   };
   document.getElementById('blkDelBtn').onclick = () => {
     E.state.blocks = E.state.blocks.filter((x) => x.id !== editBlockId);
     E.save();
+    haptic();
     closeModal('blockModal');
     renderAll();
     toast('Block deleted');
@@ -913,7 +1032,7 @@
   function renderSwatches() {
     const el = document.getElementById('tskSwatches');
     el.innerHTML = E.SWATCHES.map((hex) => `<button type="button" class="swatch ${pickedTaskColor === hex ? 'on' : ''}" style="background:${hex}" data-hex="${hex}"></button>`).join('');
-    el.querySelectorAll('.swatch').forEach((b) => { b.onclick = () => { pickedTaskColor = b.dataset.hex; renderSwatches(); }; });
+    el.querySelectorAll('.swatch').forEach((b) => { b.onclick = () => { haptic(); pickedTaskColor = b.dataset.hex; renderSwatches(); }; });
   }
   function renderDraftMilestones() {
     const el = document.getElementById('tskMilestonesList');
@@ -924,13 +1043,14 @@
       </div>
     `).join('');
     el.querySelectorAll('[data-msdel]').forEach((b) => {
-      b.onclick = () => { draftMilestones.splice(Number(b.dataset.msdel), 1); renderDraftMilestones(); };
+      b.onclick = () => { haptic(); draftMilestones.splice(Number(b.dataset.msdel), 1); renderDraftMilestones(); };
     });
   }
   document.getElementById('tskMsAddBtn').onclick = () => {
     const inp = document.getElementById('tskMsInput');
     const txt = inp.value.trim();
     if (!txt) return;
+    haptic();
     draftMilestones.push({ id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, title: txt, done: false });
     inp.value = '';
     renderDraftMilestones();
@@ -985,8 +1105,8 @@
     openModal('taskModal');
   }
 
-  document.getElementById('addTaskBtn').onclick = () => openTaskModal(null, taskFilter === 'permanent' ? 'permanent' : 'temporary');
-  document.getElementById('addLtBtn').onclick = () => openTaskModal(null, 'longterm');
+  document.getElementById('addTaskBtn').onclick = () => { haptic(); openTaskModal(null, taskFilter === 'permanent' ? 'permanent' : 'temporary'); };
+  document.getElementById('addLtBtn').onclick = () => { haptic(); openTaskModal(null, 'longterm'); };
 
   document.getElementById('tskSaveBtn').onclick = () => {
     const kind = document.getElementById('tskKind').value;
@@ -1011,6 +1131,7 @@
       toast(kind === 'longterm' ? 'Goal added!' : 'Task created!');
     }
     E.save();
+    haptic();
     closeModal('taskModal');
     renderAll();
   };
@@ -1020,6 +1141,7 @@
     t.archived = true;
     t.archivedAt = E.todayKey();
     E.save();
+    haptic();
     closeModal('taskModal');
     renderAll();
     toast('Moved to Archive');
@@ -1028,18 +1150,47 @@
     E.state.tasks = E.state.tasks.filter((x) => x.id !== editTaskId);
     E.state.slots = E.state.slots.filter((s) => s.taskId !== editTaskId);
     E.save();
+    haptic();
     closeModal('taskModal');
     renderAll();
     toast('Deleted');
   };
 
-  // SLOT MODAL (with active pocket chip highlight + autofill flash!)
+  // SLOT MODAL (#4 Just This Day vs All Weeks + #5 Smart Pocket Suggest)
   function syncSlotRepeatUI() {
+    const sl = editSlotId ? E.state.slots.find((x) => x.id === editSlotId) : null;
+    const isEditingRepeating = !!(sl && sl.repeat !== 'none');
+    const scope = isEditingRepeating ? document.getElementById('slotScopeSel').value : 'all';
+
+    const showRepeatControls = !isEditingRepeating || scope === 'all';
+    document.getElementById('slotDate').disabled = isEditingRepeating && scope === 'one';
+    document.getElementById('slotRepeatField').style.display = showRepeatControls ? 'block' : 'none';
+
     const rep = document.getElementById('slotRepeat').value;
-    document.getElementById('slotDaysWrap').style.display = rep === 'weekdays' ? 'block' : 'none';
-    document.getElementById('slotEndDateWrap').style.display = rep === 'none' ? 'none' : 'block';
+    document.getElementById('slotDaysWrap').style.display = (showRepeatControls && rep === 'weekdays') ? 'block' : 'none';
+    document.getElementById('slotEndDateWrap').style.display = (showRepeatControls && rep !== 'none') ? 'block' : 'none';
   }
   document.getElementById('slotRepeat').onchange = syncSlotRepeatUI;
+  document.getElementById('slotScopeSel').onchange = () => {
+    const sl = editSlotId ? E.state.slots.find((x) => x.id === editSlotId) : null;
+    if (sl && sl.repeat !== 'none') {
+      const scope = document.getElementById('slotScopeSel').value;
+      const ov = (E.state.slotOverrides || {})[`${sl.id}__${editSlotDateKey}`];
+      if (scope === 'one') {
+        document.getElementById('slotDate').value = editSlotDateKey;
+        document.getElementById('slotTaskSel').value = (ov && ov.taskId) || sl.taskId;
+        document.getElementById('slotStart').value = (ov && ov.start) || sl.start;
+        document.getElementById('slotEnd').value = (ov && ov.end) || sl.end;
+      } else {
+        document.getElementById('slotDate').value = sl.startDate;
+        document.getElementById('slotTaskSel').value = sl.taskId;
+        document.getElementById('slotStart').value = sl.start;
+        document.getElementById('slotEnd').value = sl.end;
+      }
+      highlightMatchingPocketChip();
+    }
+    syncSlotRepeatUI();
+  };
 
   function highlightMatchingPocketChip() {
     const sVal = document.getElementById('slotStart').value;
@@ -1065,7 +1216,38 @@
     document.getElementById('slotStart').value = ps;
     document.getElementById('slotEnd').value = E.toHHMM(pStart + Math.max(10, dur));
     highlightMatchingPocketChip();
+    renderSmartSuggest();
     if (shouldFlash) flashInputs(['slotStart', 'slotEnd']);
+  }
+
+  function renderSmartSuggest() {
+    const box = document.getElementById('smartSuggestBox');
+    if (editSlotId) { box.style.display = 'none'; return; }
+
+    const dk = document.getElementById('slotDate').value || E.todayKey();
+    const pockets = E.computeOpenPockets(dk, true);
+    const pStart = activePocketRange ? E.toMin(activePocketRange.s) : (pockets[0] ? pockets[0].startMin : E.toMin(document.getElementById('slotStart').value));
+    const pEnd = activePocketRange ? E.toMin(activePocketRange.e) : (pockets[0] ? pockets[0].endMin : E.toMin(document.getElementById('slotEnd').value));
+
+    const sug = E.suggestTaskForPocket(dk, pStart, pEnd);
+    if (!sug) { box.style.display = 'none'; return; }
+
+    box.style.display = 'flex';
+    box.innerHTML = `
+      <div style="min-width:0;">
+        <div class="ss-title">✨ Smart Pick: ${E.esc(sug.task.title)}</div>
+        <div class="ss-sub">${E.esc(sug.reason)}</div>
+      </div>
+      <button class="btn btn-primary btn-sm" id="applySuggestBtn" type="button">Use</button>
+    `;
+    document.getElementById('applySuggestBtn').onclick = () => {
+      haptic();
+      document.getElementById('slotTaskSel').value = sug.task.id;
+      const baseS = activePocketRange ? activePocketRange.s : E.toHHMM(pStart);
+      const baseE = activePocketRange ? activePocketRange.e : E.toHHMM(pEnd);
+      applyPocketFill(baseS, baseE, true);
+      flashInputs(['slotTaskSel']);
+    };
   }
 
   function renderSlotPocketPicks() {
@@ -1079,11 +1261,11 @@
     el.innerHTML = pockets.map((p) => {
       const ps = E.toHHMM(p.startMin);
       const pe = E.toHHMM(p.endMin);
-      const lbl = `${E.fmt12(ps)}–${E.fmt12(pe)} (${E.fmtDur(p.endMin - p.startMin)})`;
+      const lbl = `${E.fmtTime(ps)}–${E.fmtTime(pe)} (${E.fmtDur(p.endMin - p.startMin)})`;
       return `<button type="button" class="p-chip" data-pk-s="${ps}" data-pk-e="${pe}" data-raw-label="${lbl}">${lbl}</button>`;
     }).join('');
     el.querySelectorAll('.p-chip').forEach((btn) => {
-      btn.onclick = () => applyPocketFill(btn.dataset.pkS, btn.dataset.pkE, true);
+      btn.onclick = () => { haptic(); applyPocketFill(btn.dataset.pkS, btn.dataset.pkE, true); };
     });
     highlightMatchingPocketChip();
   }
@@ -1091,6 +1273,7 @@
   document.getElementById('slotDate').onchange = () => {
     activePocketRange = null;
     renderSlotPocketPicks();
+    renderSmartSuggest();
   };
   document.getElementById('slotStart').oninput = highlightMatchingPocketChip;
   document.getElementById('slotEnd').oninput = highlightMatchingPocketChip;
@@ -1106,6 +1289,7 @@
       return openTaskModal(null, 'temporary');
     }
     editSlotId = slotId || null;
+    editSlotDateKey = dateKey || E.todayKey();
     activePocketRange = null;
 
     const sel = document.getElementById('slotTaskSel');
@@ -1116,24 +1300,51 @@
 
     const delBtn = document.getElementById('slotDelBtn');
     const altBtn = document.getElementById('slotAddBlockAltBtn');
+    const scopeWrap = document.getElementById('slotScopeWrap');
+    const ovNote = document.getElementById('slotOverrideNote');
 
     if (editSlotId) {
       const sl = E.state.slots.find((x) => x.id === editSlotId);
       if (!sl) return;
       document.getElementById('slotModalTitle').textContent = 'Edit Assignment';
-      sel.value = sl.taskId;
-      document.getElementById('slotDate').value = sl.startDate;
-      document.getElementById('slotStart').value = sl.start;
-      document.getElementById('slotEnd').value = sl.end;
+      const isRep = sl.repeat && sl.repeat !== 'none';
+      const ovKey = `${sl.id}__${editSlotDateKey}`;
+      const ov = (E.state.slotOverrides || {})[ovKey];
+
+      if (isRep) {
+        scopeWrap.style.display = 'block';
+        const scopeSel = document.getElementById('slotScopeSel');
+        scopeSel.options[0].textContent = `Just this day (${E.fmtShortDate(editSlotDateKey)})`;
+        scopeSel.value = 'one';
+        ovNote.style.display = ov ? 'flex' : 'none';
+        document.getElementById('slotClearOverrideBtn').onclick = () => {
+          delete E.state.slotOverrides[ovKey];
+          E.save();
+          haptic();
+          closeModal('slotModal');
+          renderAll();
+          toast('Day override cleared');
+        };
+      } else {
+        scopeWrap.style.display = 'none';
+        ovNote.style.display = 'none';
+      }
+
+      sel.value = (isRep && ov && ov.taskId) ? ov.taskId : sl.taskId;
+      document.getElementById('slotDate').value = isRep ? editSlotDateKey : sl.startDate;
+      document.getElementById('slotStart').value = (isRep && ov && ov.start) ? ov.start : sl.start;
+      document.getElementById('slotEnd').value = (isRep && ov && ov.end) ? ov.end : sl.end;
       document.getElementById('slotRepeat').value = sl.repeat || 'none';
       document.getElementById('slotEndDate').value = sl.endDate || '';
       buildDowChips('slotDowChips', sl.days || [E.dowOf(sl.startDate)]);
       delBtn.style.display = 'inline-flex';
       altBtn.style.display = 'none';
     } else {
+      scopeWrap.style.display = 'none';
+      ovNote.style.display = 'none';
       document.getElementById('slotModalTitle').textContent = 'Assign to Time Pocket';
       if (preTaskId && assignable.some((t) => t.id === preTaskId)) sel.value = preTaskId;
-      const dk = dateKey || E.todayKey();
+      const dk = editSlotDateKey;
       document.getElementById('slotDate').value = dk;
       document.getElementById('slotRepeat').value = 'none';
       document.getElementById('slotEndDate').value = '';
@@ -1156,7 +1367,9 @@
         }
       }
     }
+
     renderSlotPocketPicks();
+    renderSmartSuggest();
     syncSlotRepeatUI();
     openModal('slotModal');
   }
@@ -1171,29 +1384,61 @@
     const endDate = document.getElementById('slotEndDate').value;
 
     if (!taskId) return toast('Pick a task');
-    if (!startDate) return toast('Pick a start date');
     if (!start || !end || E.toMin(end) <= E.toMin(start)) return toast('End time must be after start');
+
+    const existing = editSlotId ? E.state.slots.find((x) => x.id === editSlotId) : null;
+    const scope = (existing && existing.repeat !== 'none') ? document.getElementById('slotScopeSel').value : 'all';
+
+    if (existing && existing.repeat !== 'none' && scope === 'one') {
+      if (!E.state.slotOverrides) E.state.slotOverrides = {};
+      E.state.slotOverrides[`${existing.id}__${editSlotDateKey}`] = { taskId, start, end };
+      E.save();
+      haptic();
+      closeModal('slotModal');
+      renderAll();
+      toast(`Updated for ${E.fmtShortDate(editSlotDateKey)} only`);
+      return;
+    }
+
+    if (!startDate) return toast('Pick a start date');
     if (repeat === 'weekdays' && !days.length) return toast('Pick at least 1 weekday');
 
     const payload = { taskId, startDate, start, end, repeat, days: repeat === 'weekdays' ? days : [], endDate: repeat === 'none' ? '' : endDate };
-    if (editSlotId) {
-      const sl = E.state.slots.find((x) => x.id === editSlotId);
-      if (sl) Object.assign(sl, payload);
+    if (existing) {
+      Object.assign(existing, payload);
       toast('Assignment updated');
     } else {
       E.state.slots.push({ id: `s_${Date.now()}`, ...payload });
       toast('Assigned to pocket!');
     }
     E.save();
+    haptic();
     closeModal('slotModal');
     renderAll();
   };
+
   document.getElementById('slotDelBtn').onclick = () => {
-    E.state.slots = E.state.slots.filter((x) => x.id !== editSlotId);
+    const existing = editSlotId ? E.state.slots.find((x) => x.id === editSlotId) : null;
+    if (!existing) return;
+    const scope = (existing.repeat !== 'none') ? document.getElementById('slotScopeSel').value : 'all';
+
+    if (existing.repeat !== 'none' && scope === 'one') {
+      if (!E.state.slotOverrides) E.state.slotOverrides = {};
+      E.state.slotOverrides[`${existing.id}__${editSlotDateKey}`] = { skipped: true };
+      toast(`Skipped ${E.fmtShortDate(editSlotDateKey)}`);
+    } else {
+      E.state.slots = E.state.slots.filter((x) => x.id !== editSlotId);
+      if (E.state.slotOverrides) {
+        Object.keys(E.state.slotOverrides).forEach((k) => {
+          if (k.startsWith(`${editSlotId}__`)) delete E.state.slotOverrides[k];
+        });
+      }
+      toast('Assignment removed');
+    }
     E.save();
+    haptic();
     closeModal('slotModal');
     renderAll();
-    toast('Assignment removed');
   };
 
   // LOG MODAL
@@ -1204,7 +1449,7 @@
     const task = E.state.tasks.find((t) => t.id === log.taskId);
     document.getElementById('logModalSub').textContent = `${task ? task.title : 'Task'} · Planned ${E.fmtDur(log.plannedMin)} on ${E.fmtShortDate(log.date)}`;
     document.getElementById('logMinInput').value = log.actualMin;
-    document.getElementById('logResetPlannedBtn').onclick = () => { document.getElementById('logMinInput').value = log.plannedMin; };
+    document.getElementById('logResetPlannedBtn').onclick = () => { haptic(); document.getElementById('logMinInput').value = log.plannedMin; };
     openModal('logModal');
   }
   document.getElementById('logSaveBtn').onclick = () => {
@@ -1212,34 +1457,145 @@
     if (!log) return;
     log.actualMin = Math.max(0, Number(document.getElementById('logMinInput').value) || 0);
     E.save();
+    haptic();
     closeModal('logModal');
     renderAll();
     toast(`Updated to ${E.fmtDur(log.actualMin)}`);
   };
 
-  // SETTINGS
-  document.getElementById('settingsBtn').onclick = () => {
+  // REDESIGNED SETTINGS MODAL
+  function renderSettingsModal() {
+    const s = E.state.settings || E.DEFAULT_SETTINGS;
+
+    const tg = document.getElementById('themeGrid');
+    tg.innerHTML = E.THEMES.map((t) => `
+      <button type="button" class="theme-tile ${s.theme === t.id ? 'active' : ''}" data-thm="${t.id}">
+        <span class="theme-preview" style="background:${t.preview}"></span>
+        <span>${t.label}</span>
+      </button>
+    `).join('');
+    tg.querySelectorAll('[data-thm]').forEach((btn) => {
+      btn.onclick = () => {
+        haptic();
+        E.state.settings.theme = btn.dataset.thm;
+        E.save();
+        applySettingsToDOM();
+        renderSettingsModal();
+        renderAll();
+      };
+    });
+
+    const ac = document.getElementById('accentSwatches');
+    ac.innerHTML = E.ACCENTS.map((a) => `
+      <button type="button" class="swatch ${s.accent === a.hex ? 'on' : ''}" style="background:linear-gradient(135deg,${a.hex},${a.hex2})" data-acc="${a.hex}"></button>
+    `).join('');
+    ac.querySelectorAll('[data-acc]').forEach((btn) => {
+      btn.onclick = () => {
+        haptic();
+        E.state.settings.accent = btn.dataset.acc;
+        E.save();
+        applySettingsToDOM();
+        renderSettingsModal();
+        renderAll();
+      };
+    });
+
+    document.getElementById('setFontSel').value = s.font || 'system';
+    document.getElementById('setSizeSeg').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.sz === (s.size || 'md'));
+    });
+    document.getElementById('setTimeFmtSeg').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tfmt === (s.timeFormat || '12h'));
+    });
+
+    document.getElementById('swHaptics').classList.toggle('on', s.haptics !== false);
+    document.getElementById('swSound').classList.toggle('on', !!s.sound);
+    document.getElementById('swSpark').classList.toggle('on', s.sparkles !== false);
+    document.getElementById('swMotion').classList.toggle('on', s.motion !== false);
+
     document.getElementById('setCdLabel').value = E.state.countdownLabel || 'Goal';
     document.getElementById('setCdDate').value = E.state.countdownDate || '';
-    openModal('settingsModal');
+    renderBackupStatus();
+  }
+
+  document.getElementById('setFontSel').onchange = (e) => {
+    haptic();
+    E.state.settings.font = e.target.value;
+    E.save();
+    applySettingsToDOM();
   };
-  document.getElementById('countdownPill').onclick = () => document.getElementById('settingsBtn').click();
+  document.getElementById('setSizeSeg').querySelectorAll('button').forEach((b) => {
+    b.onclick = () => {
+      haptic();
+      E.state.settings.size = b.dataset.sz;
+      E.save();
+      applySettingsToDOM();
+      renderSettingsModal();
+    };
+  });
+  document.getElementById('setTimeFmtSeg').querySelectorAll('button').forEach((b) => {
+    b.onclick = () => {
+      haptic();
+      E.state.settings.timeFormat = b.dataset.tfmt;
+      E.save();
+      renderSettingsModal();
+      renderAll();
+    };
+  });
+
+  document.getElementById('testHapticBtn').onclick = (e) => {
+    e.stopPropagation();
+    haptic(true);
+    toast('Taptic pulse sent!');
+  };
+  document.getElementById('togHapticsRow').onclick = () => {
+    E.state.settings.haptics = !E.state.settings.haptics;
+    E.save();
+    if (E.state.settings.haptics) haptic(true);
+    renderSettingsModal();
+  };
+  document.getElementById('togSoundRow').onclick = () => {
+    E.state.settings.sound = !E.state.settings.sound;
+    E.save();
+    haptic();
+    if (E.state.settings.sound) playPopSound();
+    renderSettingsModal();
+  };
+  document.getElementById('togSparkRow').onclick = () => {
+    E.state.settings.sparkles = !(E.state.settings.sparkles !== false);
+    E.save();
+    haptic();
+    if (E.state.settings.sparkles) burst(document.getElementById('swSpark'));
+    renderSettingsModal();
+  };
+  document.getElementById('togMotionRow').onclick = () => {
+    E.state.settings.motion = !(E.state.settings.motion !== false);
+    E.save();
+    haptic();
+    applySettingsToDOM();
+    renderSettingsModal();
+  };
+
+  document.getElementById('settingsBtn').onclick = () => { haptic(); renderSettingsModal(); openModal('settingsModal'); };
+  document.getElementById('countdownPill').onclick = () => { haptic(); renderSettingsModal(); openModal('settingsModal'); };
   document.getElementById('saveCdBtn').onclick = () => {
     E.state.countdownLabel = document.getElementById('setCdLabel').value.trim() || 'Goal';
     E.state.countdownDate = document.getElementById('setCdDate').value;
     E.save();
+    haptic();
     renderHeader();
     toast('Countdown updated');
   };
-  document.getElementById('exportBtn').onclick = () => {
-    const blob = new Blob([JSON.stringify(E.state, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `lockin-v3-backup-${E.todayKey()}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-    toast('Backup exported');
+
+  document.getElementById('exportBtn').onclick = performExportBackup;
+  document.getElementById('backupSaveNowBtn').onclick = performExportBackup;
+  document.getElementById('backupLaterBtn').onclick = () => {
+    E.state.backupDismissedOn = E.todayKey();
+    E.save();
+    haptic();
+    closeModal('backupModal');
   };
+
   document.getElementById('importBtn').onclick = () => document.getElementById('importFile').click();
   document.getElementById('importFile').onchange = (e) => {
     const file = e.target.files[0];
@@ -1250,6 +1606,7 @@
         const p = JSON.parse(r.result);
         if (!Array.isArray(p.blocks) || !Array.isArray(p.tasks)) throw new Error();
         E.replaceState(p);
+        applySettingsToDOM();
         closeModal('settingsModal');
         renderAll();
         toast('Backup imported!');
@@ -1261,16 +1618,18 @@
   document.getElementById('resetSampleBtn').onclick = () => {
     if (!confirm('Restore sample routine and overwrite current data?')) return;
     E.replaceState(E.buildSampleState());
+    applySettingsToDOM();
     closeModal('settingsModal');
     renderAll();
     toast('Sample routine restored');
   };
   document.getElementById('clearAllBtn').onclick = () => {
-    if (!confirm('Erase everything and start blank?')) return;
+    if (!confirm('Erase everything and reset the app to blank?')) return;
     E.replaceState(E.blankState());
+    applySettingsToDOM();
     closeModal('settingsModal');
     renderAll();
-    toast('Blank slate ready!');
+    toast('App reset!');
   };
 
   // MODALS
@@ -1280,19 +1639,19 @@
     bg.addEventListener('click', (e) => { if (e.target === bg) closeModal(bg.id); });
   });
   document.querySelectorAll('[data-close]').forEach((b) => {
-    b.onclick = () => closeModal(b.dataset.close);
+    b.onclick = () => { haptic(); closeModal(b.dataset.close); };
   });
 
-  // TWO-STAGE DIRECTION-AWARE SLIDING TAB SWITCH (spam-safe!)
+  // TWO-STAGE SLIDING TAB SWITCH (honors motion setting + spam-safe!)
   function switchTab(nextTab) {
     if (nextTab === activeTab) return;
+    haptic();
     const prevTab = activeTab;
     const oldIdx = E.TAB_ORDER.indexOf(prevTab);
     const newIdx = E.TAB_ORDER.indexOf(nextTab);
     const dir = newIdx > oldIdx ? 1 : -1;
 
     activeTab = nextTab;
-
     document.querySelectorAll('.nav-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === nextTab);
     });
@@ -1300,8 +1659,6 @@
     const token = ++transitionToken;
     clearTimeout(slideTimer);
     clearTimeout(revealTimer);
-
-    // Clear 'active' + animation classes from ALL views so interrupted tabs never stack
     document.querySelectorAll('.view').forEach((v) => {
       v.classList.remove('active', 'leaving', 'entering', 'content-tucked', 'content-reveal');
       v.style.transition = '';
@@ -1311,11 +1668,20 @@
 
     const oldEl = document.getElementById(`view-${prevTab}`);
     const newEl = document.getElementById(`view-${nextTab}`);
-
     renderTab(nextTab);
 
     const appScroll = document.querySelector('.app');
     if (appScroll) appScroll.scrollTop = 0;
+
+    if (E.state.settings && E.state.settings.motion === false) {
+      newEl.classList.add('active');
+      if (nextTab === 'schedule' && schedView === 'day' && !didAutoScrollTimeline) {
+        didAutoScrollTimeline = true;
+        const hr = schedDateKey === E.todayKey() ? Math.max(0, new Date().getHours() - 1.5) : 6;
+        document.getElementById('timelineShell').scrollTop = hr * E.HOUR_PX;
+      }
+      return;
+    }
 
     oldEl.classList.add('active', 'leaving');
     newEl.classList.add('active', 'entering', 'content-tucked');
@@ -1336,8 +1702,6 @@
 
     slideTimer = setTimeout(() => {
       if (token !== transitionToken) return;
-
-      // Belt-and-suspenders: guarantee ONLY newEl stays active
       document.querySelectorAll('.view').forEach((v) => {
         if (v !== newEl) {
           v.classList.remove('active', 'leaving', 'entering', 'content-tucked', 'content-reveal');
@@ -1370,26 +1734,26 @@
   });
 
   // Other listeners
-  document.getElementById('homePrevWk').onclick = () => { homeWeekOffset--; renderHome(); };
-  document.getElementById('homeNextWk').onclick = () => { homeWeekOffset++; renderHome(); };
+  document.getElementById('homePrevWk').onclick = () => { haptic(); homeWeekOffset--; renderHome(); };
+  document.getElementById('homeNextWk').onclick = () => { haptic(); homeWeekOffset++; renderHome(); };
   document.getElementById('homeGoTasks').onclick = () => switchTab('longterm');
   document.getElementById('homeGoSched').onclick = () => switchTab('schedule');
 
-  document.getElementById('schedPrev').onclick = () => { schedDateKey = E.addDays(schedDateKey, schedView === 'day' ? -1 : -7); renderSchedule(); };
-  document.getElementById('schedNext').onclick = () => { schedDateKey = E.addDays(schedDateKey, schedView === 'day' ? 1 : 7); renderSchedule(); };
+  document.getElementById('schedPrev').onclick = () => { haptic(); schedDateKey = E.addDays(schedDateKey, schedView === 'day' ? -1 : -7); renderSchedule(); };
+  document.getElementById('schedNext').onclick = () => { haptic(); schedDateKey = E.addDays(schedDateKey, schedView === 'day' ? 1 : 7); renderSchedule(); };
   document.getElementById('schedViewSeg').querySelectorAll('button').forEach((b) => {
-    b.onclick = () => { schedView = b.dataset.sv; renderSchedule(); };
+    b.onclick = () => { haptic(); schedView = b.dataset.sv; renderSchedule(); };
   });
 
   document.getElementById('taskFilterSeg').querySelectorAll('button').forEach((b) => {
-    b.onclick = () => { taskFilter = b.dataset.tf; renderTasks(); };
+    b.onclick = () => { haptic(); taskFilter = b.dataset.tf; renderTasks(); };
   });
 
   document.getElementById('archiveSeg').querySelectorAll('button').forEach((b) => {
-    b.onclick = () => { archiveSubTab = b.dataset.as; renderArchive(); };
+    b.onclick = () => { haptic(); archiveSubTab = b.dataset.as; renderArchive(); };
   });
   document.getElementById('archFilterSeg').querySelectorAll('button').forEach((b) => {
-    b.onclick = () => { archiveFilter = b.dataset.af; renderArchive(); };
+    b.onclick = () => { haptic(); archiveFilter = b.dataset.af; renderArchive(); };
   });
   document.getElementById('archSearch').oninput = () => renderArchive();
 
@@ -1406,7 +1770,10 @@
     renderTab(activeTab);
   }
 
+  applySettingsToDOM();
   renderAll();
+  setTimeout(maybeShowBackupPopup, 750);
+
   setInterval(() => {
     renderHeader();
     if (activeTab === 'home') renderHome();
