@@ -1,27 +1,44 @@
 (function () {
   const E = window.LockIn;
 
-  // Register offline service worker (only when served over http/https)
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     });
   }
 
+  // App state
   let activeTab = 'home';
   let homeWeekOffset = 0;
   let homeSelectedDayKey = E.todayKey();
   let schedDateKey = E.todayKey();
   let schedView = 'day';
   let taskFilter = 'all';
+  let archiveSubTab = 'completed';
+  let archiveFilter = 'all';
   let didAutoScrollTimeline = false;
 
+  // Carousel state
+  let carouselIdx = 0;
+  let carouselCount = 0;
+  let carouselTimer = null;
+  let carouselPauseUntil = 0;
+
+  // Transition state
+  let transitionToken = 0;
+  let slideTimer = null;
+  let revealTimer = null;
+
+  // Modal state
   let editBlockId = null;
   let editTaskId = null;
   let editSlotId = null;
   let editLogKey = null;
+  let draftMilestones = [];
   let pickedTaskColor = E.SWATCHES[0];
+  let activePocketRange = null; // { s: 'HH:MM', e: 'HH:MM' }
 
+  // Toast
   let toastTimer;
   function toast(msg, actLabel, actFn) {
     const el = document.getElementById('toast');
@@ -36,10 +53,42 @@
     }
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 3300);
   }
 
-  function toggleSlotDone(seg) {
+  // Gamified micro-sparkle burst on check-off
+  function burst(el, color = '#34d399') {
+    if (!el || !el.getBoundingClientRect) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const colors = [color, '#22d3ee', '#a78bfa', '#fbbf24'];
+    for (let i = 0; i < 8; i++) {
+      const sp = document.createElement('span');
+      const ang = (Math.PI * 2 * i) / 8 + (Math.random() - 0.5) * 0.4;
+      const dist = 18 + Math.random() * 18;
+      sp.className = 'spark';
+      sp.style.left = `${cx - 3}px`;
+      sp.style.top = `${cy - 3}px`;
+      sp.style.background = colors[i % colors.length];
+      sp.style.setProperty('--dx', `${Math.cos(ang) * dist}px`);
+      sp.style.setProperty('--dy', `${Math.sin(ang) * dist}px`);
+      document.body.appendChild(sp);
+      setTimeout(() => sp.remove(), 600);
+    }
+  }
+
+  function flashInputs(ids) {
+    ids.forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.remove('input-flash');
+      void el.offsetWidth;
+      el.classList.add('input-flash');
+    });
+  }
+
+  function toggleSlotDone(seg, sourceEl) {
     if (seg.log && seg.log.done) {
       delete E.state.logs[seg.logKey];
       E.save();
@@ -56,11 +105,13 @@
         done: true
       };
       E.save();
+      if (sourceEl) burst(sourceEl, seg.task.color || '#34d399');
       renderAll();
       toast(`Logged ${E.fmtDur(planned)}`, 'Edit min', () => openLogModal(seg.logKey));
     }
   }
 
+  // HEADER
   function renderHeader() {
     const now = new Date();
     document.getElementById('todayLabel').textContent = now.toLocaleDateString(undefined, {
@@ -75,11 +126,122 @@
     }
   }
 
+  // HOME: iOS PHOTO-WIDGET DEADLINE CAROUSEL
+  function startCarouselAuto() {
+    clearInterval(carouselTimer);
+    if (carouselCount <= 1) return;
+    carouselTimer = setInterval(() => {
+      if (activeTab !== 'home') return;
+      if (Date.now() < carouselPauseUntil) return;
+      const track = document.getElementById('dlCarousel');
+      if (!track || !track.clientWidth) return;
+      carouselIdx = (carouselIdx + 1) % carouselCount;
+      const slideW = track.clientWidth + 10;
+      track.scrollTo({ left: carouselIdx * slideW, behavior: 'smooth' });
+      updateCarouselDots();
+    }, 4200);
+  }
+
+  function updateCarouselDots() {
+    document.querySelectorAll('#dlDots .dl-dot').forEach((d, i) => {
+      d.classList.toggle('active', i === carouselIdx);
+    });
+  }
+
+  function renderDeadlineCarousel() {
+    const track = document.getElementById('dlCarousel');
+    const dotsEl = document.getElementById('dlDots');
+    const items = E.state.tasks
+      .filter((t) => t.kind === 'longterm' && !t.archived && t.deadline)
+      .sort((a, b) => E.dayDiff(E.todayKey(), a.deadline) - E.dayDiff(E.todayKey(), b.deadline));
+
+    if (!items.length) {
+      carouselCount = 0;
+      dotsEl.innerHTML = '';
+      track.innerHTML = `
+        <div class="dl-widget-slide" id="dlEmptySlide" style="background:linear-gradient(135deg,#1d233a,#141826)">
+          <div class="dlw-top">
+            <div>
+              <div class="dlw-kicker">Deadline Widget</div>
+              <div class="dlw-title">Add a Long-Term Goal</div>
+              <div class="dlw-dates">Swipeable countdown cards live right here.</div>
+            </div>
+            <div class="dlw-count"><div class="dlw-days">+</div></div>
+          </div>
+        </div>
+      `;
+      document.getElementById('dlEmptySlide').onclick = () => switchTab('longterm');
+      clearInterval(carouselTimer);
+      return;
+    }
+
+    carouselCount = items.length;
+    if (carouselIdx >= carouselCount) carouselIdx = 0;
+
+    track.innerHTML = items.map((t) => {
+      const dl = E.deadlineMeta(t);
+      const ms = t.milestones || [];
+      const msDone = ms.filter((m) => m.done).length;
+      const bg = `linear-gradient(135deg, ${E.hexToRgba(t.color, 0.34)} 0%, #141928 85%)`;
+      const numTxt = dl.leftDays < 0 ? `${Math.abs(dl.leftDays)}d` : dl.leftDays === 0 ? '0d' : `${dl.leftDays}d`;
+      const lblTxt = dl.leftDays < 0 ? 'Overdue' : dl.leftDays === 0 ? 'Today!' : 'Left';
+      return `
+        <div class="dl-widget-slide" data-go-lt="${E.esc(t.id)}" style="background:${bg};border-color:${E.hexToRgba(t.color, 0.45)}">
+          <div class="dlw-top">
+            <div style="min-width:0;">
+              <div class="dlw-kicker">Long-Term Deadline</div>
+              <div class="dlw-title">${E.esc(t.title)}</div>
+              <div class="dlw-dates">${dl.labelLeft}${ms.length ? ` · ${msDone}/${ms.length} steps` : ''}</div>
+            </div>
+            <div class="dlw-count">
+              <div class="dlw-days" style="color:${dl.color}">${numTxt}</div>
+              <div class="dlw-left-lbl">${lblTxt}</div>
+            </div>
+          </div>
+          <div class="dlw-bar-wrap">
+            <div class="dlw-bar"><span style="width:${dl.pct.toFixed(1)}%;background:${dl.color}"></span></div>
+            <div class="dlw-foot"><span>${Math.round(dl.pct)}% elapsed</span><span>${dl.labelRight}</span></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    dotsEl.innerHTML = items.length > 1
+      ? items.map((_, i) => `<button class="dl-dot ${i === carouselIdx ? 'active' : ''}" data-dot="${i}" type="button" aria-label="Slide ${i + 1}"></button>`).join('')
+      : '';
+
+    track.querySelectorAll('[data-go-lt]').forEach((sl) => {
+      sl.onclick = () => switchTab('longterm');
+    });
+    dotsEl.querySelectorAll('[data-dot]').forEach((dot) => {
+      dot.onclick = () => {
+        carouselIdx = Number(dot.dataset.dot);
+        carouselPauseUntil = Date.now() + 7000;
+        track.scrollTo({ left: carouselIdx * (track.clientWidth + 10), behavior: 'smooth' });
+        updateCarouselDots();
+      };
+    });
+
+    track.onscroll = () => {
+      if (!track.clientWidth) return;
+      const idx = Math.round(track.scrollLeft / (track.clientWidth + 10));
+      if (idx !== carouselIdx && idx >= 0 && idx < carouselCount) {
+        carouselIdx = idx;
+        carouselPauseUntil = Date.now() + 7000;
+        updateCarouselDots();
+      }
+    };
+    track.ontouchstart = () => { carouselPauseUntil = Date.now() + 8000; };
+
+    startCarouselAuto();
+  }
+
   // HOME
   function renderHome() {
+    renderDeadlineCarousel();
+
     const tk = E.todayKey();
     const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
-
     const liveEl = document.getElementById('homeLiveStrip');
     const todaySlots = E.getSlotSegments(tk);
     const todayFixed = E.getFixedSegments(tk);
@@ -91,35 +253,36 @@
 
     if (activeSlot) {
       liveEl.innerHTML = `
-        <div>
+        <div style="min-width:0;">
           <div class="live-tag">● Active Assigned Task</div>
           <div class="live-title">${E.esc(activeSlot.task.title)}</div>
           <div class="live-meta">${E.fmt12(E.toHHMM(activeSlot.startMin))}–${E.fmt12(E.toHHMM(activeSlot.endMin))} · ${E.fmtDur(activeSlot.endMin - nowMin)} left</div>
         </div>
-        <button class="btn btn-primary btn-sm" id="homeCheckActive">${activeSlot.log && activeSlot.log.done ? 'Done ✓' : 'Tick Done'}</button>
+        <button class="btn btn-primary btn-sm" id="homeCheckActive" type="button">${activeSlot.log && activeSlot.log.done ? 'Done ✓' : 'Tick Done'}</button>
       `;
-      document.getElementById('homeCheckActive').onclick = () => toggleSlotDone(activeSlot);
+      const btn = document.getElementById('homeCheckActive');
+      btn.onclick = () => toggleSlotDone(activeSlot, btn);
     } else if (activeFixed) {
       const st = E.BLOCK_STYLES[activeFixed.block.style] || E.BLOCK_STYLES.school;
       liveEl.innerHTML = `
-        <div>
+        <div style="min-width:0;">
           <div class="live-tag" style="color:${st.color}">● Fixed Block</div>
           <div class="live-title">${E.esc(activeFixed.block.title)}</div>
           <div class="live-meta">${E.fmt12(E.toHHMM(activeFixed.startMin))}–${E.fmt12(E.toHHMM(activeFixed.endMin))} · ${E.fmtDur(activeFixed.endMin - nowMin)} left</div>
         </div>
-        <button class="btn btn-sm" id="homePeekSched">Calendar</button>
+        <button class="btn btn-sm" id="homePeekSched" type="button">Calendar</button>
       `;
       document.getElementById('homePeekSched').onclick = () => switchTab('schedule');
     } else if (nextPocket) {
       const isNow = nowMin >= nextPocket.startMin;
       const start = Math.max(nowMin, nextPocket.startMin);
       liveEl.innerHTML = `
-        <div>
+        <div style="min-width:0;">
           <div class="live-tag pocket">● ${isNow ? 'Open Pocket Now' : `Next Pocket in ${E.fmtDur(nextPocket.startMin - nowMin)}`}</div>
           <div class="live-title">${E.fmtDur(nextPocket.endMin - start)} free window</div>
           <div class="live-meta">${E.fmt12(E.toHHMM(nextPocket.startMin))} – ${E.fmt12(E.toHHMM(nextPocket.endMin))}</div>
         </div>
-        <button class="btn btn-primary btn-sm" id="homeSlotNow">Assign</button>
+        <button class="btn btn-primary btn-sm" id="homeSlotNow" type="button">Assign</button>
       `;
       document.getElementById('homeSlotNow').onclick = () => openSlotModal(null, tk, E.toHHMM(nextPocket.startMin), E.toHHMM(nextPocket.endMin));
     } else {
@@ -160,8 +323,8 @@
 
     const selStat = dayStats.find((x) => x.dk === homeSelectedDayKey) || dayStats[0];
     document.getElementById('homeChartTip').innerHTML = `
-      <span><strong>${E.DOW_SHORT[E.dowOf(selStat.dk)]}, ${E.fmtShortDate(selStat.dk)}</strong>: ${E.fmtDur(selStat.actualMin)} actual · ${E.fmtDur(selStat.plannedMin)} planned</span>
-      <button class="btn btn-sm" id="jumpDayBtn">View Day</button>
+      <span><strong>${E.DOW_SHORT[E.dowOf(selStat.dk)]}, ${E.fmtShortDate(selStat.dk)}</strong>: ${E.fmtDur(selStat.actualMin)} actual · ${E.fmtDur(selStat.plannedMin)} plan</span>
+      <button class="btn btn-sm" id="jumpDayBtn" type="button">View Day</button>
     `;
     document.getElementById('jumpDayBtn').onclick = () => {
       schedDateKey = selStat.dk;
@@ -169,12 +332,12 @@
       switchTab('schedule');
     };
 
-    const permTasks = E.state.tasks.filter((t) => t.kind === 'permanent');
+    const goalTasks = E.state.tasks.filter((t) => (t.kind === 'longterm' || t.kind === 'permanent') && !t.archived);
     const goalsEl = document.getElementById('homeGoalsList');
-    if (!permTasks.length) {
-      goalsEl.innerHTML = `<div class="muted">No permanent goals yet. Add one in Tasks!</div>`;
+    if (!goalTasks.length) {
+      goalsEl.innerHTML = `<div class="muted">No ongoing goals yet.</div>`;
     } else {
-      goalsEl.innerHTML = permTasks.map((t) => {
+      goalsEl.innerHTML = goalTasks.map((t) => {
         let actMin = 0;
         let planMin = 0;
         weekKeys.forEach((dk) => {
@@ -204,19 +367,19 @@
         const done = !!(s.log && s.log.done);
         return `
           <div class="chk-row ${done ? 'done' : ''}">
-            <button class="chk-box ${done ? 'checked' : ''}" data-htog="${E.esc(s.logKey)}">${done ? '✓' : ''}</button>
+            <button class="chk-box ${done ? 'checked' : ''}" data-htog="${E.esc(s.logKey)}" type="button">${done ? '✓' : ''}</button>
             <div class="chk-info">
               <div class="chk-title">${E.esc(s.task.title)}</div>
               <div class="chk-meta">${E.fmt12(E.toHHMM(s.startMin))}–${E.fmt12(E.toHHMM(s.endMin))} · ${E.fmtDur(s.endMin - s.startMin)}${s.slot.repeat !== 'none' ? ' · ↻' : ''}</div>
             </div>
-            ${done ? `<button class="edit-min-pill" data-hlog="${E.esc(s.logKey)}">${E.fmtDur(s.log.actualMin)} · edit</button>` : ''}
+            ${done ? `<button class="edit-min-pill" data-hlog="${E.esc(s.logKey)}" type="button">${E.fmtDur(s.log.actualMin)} · edit</button>` : ''}
           </div>
         `;
       }).join('');
       todayEl.querySelectorAll('[data-htog]').forEach((btn) => {
         btn.onclick = () => {
           const seg = todaySlots.find((x) => x.logKey === btn.dataset.htog);
-          if (seg) toggleSlotDone(seg);
+          if (seg) toggleSlotDone(seg, btn);
         };
       });
       todayEl.querySelectorAll('[data-hlog]').forEach((btn) => {
@@ -225,7 +388,196 @@
     }
   }
 
-  // SCHEDULE
+  // TAB 0: TASKS (Temporary To-Dos + Ongoing Habits)
+  function renderTasks() {
+    document.getElementById('taskFilterSeg').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tf === taskFilter);
+    });
+    const habits = E.state.tasks.filter((t) => t.kind === 'permanent' && !t.archived);
+    const todos = E.state.tasks.filter((t) => t.kind === 'temporary' && !t.archived && !t.done);
+    const archivedCount = E.state.tasks.filter((t) => E.isTaskArchived(t)).length;
+    const weekKeys = E.getWeekKeys(0);
+
+    let html = '';
+    if (taskFilter === 'all' || taskFilter === 'temporary') {
+      html += `<div class="section-lbl"><span>To-Do List</span><span>${todos.length} open</span></div>`;
+      html += todos.length ? todos.map((t) => renderTaskCard(t, weekKeys)).join('') : `<div class="empty-box">Inbox zero! Tap <strong>+ Task</strong> to add a to-do.</div>`;
+    }
+    if (taskFilter === 'all' || taskFilter === 'permanent') {
+      html += `<div class="section-lbl"><span>Ongoing Habits</span><span>${habits.length}</span></div>`;
+      html += habits.length ? habits.map((t) => renderTaskCard(t, weekKeys)).join('') : `<div class="empty-box">No habits yet (e.g. School Work).</div>`;
+    }
+
+    document.getElementById('tasksContainer').innerHTML = html;
+    bindTaskCardEvents(document.getElementById('tasksContainer'));
+
+    const archLink = document.getElementById('tasksArchiveLink');
+    if (archivedCount > 0) {
+      archLink.style.display = 'flex';
+      archLink.innerHTML = `<span>${archivedCount} completed / archived item${archivedCount > 1 ? 's' : ''}</span><span>View Archive &rsaquo;</span>`;
+      archLink.onclick = () => { archiveSubTab = 'completed'; switchTab('archive'); };
+    } else {
+      archLink.style.display = 'none';
+    }
+  }
+
+  // TAB 1: LONG-TERM GOALS
+  function renderLongTerm() {
+    const goals = E.state.tasks
+      .filter((t) => t.kind === 'longterm' && !t.archived)
+      .sort((a, b) => {
+        if (!a.deadline && !b.deadline) return 0;
+        if (!a.deadline) return 1;
+        if (!b.deadline) return -1;
+        return E.dayDiff(E.todayKey(), a.deadline) - E.dayDiff(E.todayKey(), b.deadline);
+      });
+    const weekKeys = E.getWeekKeys(0);
+    const el = document.getElementById('longtermContainer');
+
+    if (!goals.length) {
+      el.innerHTML = `<div class="empty-box">No long-term goals yet.<br/>Tap <strong>+ Goal</strong> to add big deadlines like exams or uni apps!</div>`;
+      return;
+    }
+
+    el.innerHTML = goals.map((t) => renderTaskCard(t, weekKeys, true)).join('');
+    bindTaskCardEvents(el);
+  }
+
+  function renderTaskCard(t, weekKeys, isLtView = false) {
+    const dl = E.deadlineMeta(t);
+    let weekHtml = '';
+    if ((t.kind === 'permanent' || t.kind === 'longterm') && t.weeklyGoalMin) {
+      let actMin = 0;
+      Object.values(E.state.logs).forEach((l) => {
+        if (l && l.done && l.taskId === t.id && weekKeys.includes(l.date)) actMin += Number(l.actualMin) || 0;
+      });
+      weekHtml = `
+        <div class="deadline-box">
+          <div class="dl-head"><span class="muted">This week</span><span style="color:${t.color}">${E.fmtHrsCompact(actMin)} / ${E.fmtHrsCompact(t.weeklyGoalMin)}</span></div>
+          <div class="dl-track"><div class="dl-fill" style="width:${Math.min(100, (actMin / t.weeklyGoalMin) * 100).toFixed(1)}%;background:${t.color}"></div></div>
+        </div>
+      `;
+    }
+    const dlHtml = dl ? `
+      <div class="deadline-box">
+        <div class="dl-head"><span class="muted">${dl.labelLeft}</span><span style="color:${dl.color}">${dl.labelRight}</span></div>
+        <div class="dl-track"><div class="dl-fill" style="width:${dl.pct.toFixed(1)}%;background:${dl.color}"></div></div>
+      </div>
+    ` : '';
+
+    const ms = t.milestones || [];
+    const msHtml = (t.kind === 'longterm' && ms.length) ? `
+      <div class="ms-list">
+        ${ms.map((m) => `
+          <div class="ms-row ${m.done ? 'done' : ''}" data-mstog="${E.esc(t.id)}__${E.esc(m.id)}">
+            <span class="ms-chk ${m.done ? 'checked' : ''}">${m.done ? '✓' : ''}</span>
+            <span>${E.esc(m.title)}</span>
+          </div>
+        `).join('')}
+      </div>
+    ` : '';
+
+    const kindBadge = t.kind === 'longterm'
+      ? `<span class="kind-pill kind-lt">Goal</span>`
+      : t.kind === 'permanent'
+        ? `<span class="kind-pill kind-perm">Habit</span>`
+        : `<span class="kind-pill kind-temp">To-Do</span>`;
+
+    const slotCount = E.state.slots.filter((s) => s.taskId === t.id).length;
+
+    return `
+      <div class="task-card" style="border-left-color:${t.color}">
+        <div class="t-top">
+          ${t.kind === 'temporary'
+            ? `<button class="chk-box ${t.done ? 'checked' : ''}" data-tchk="${E.esc(t.id)}" type="button">${t.done ? '✓' : ''}</button>`
+            : `<span class="dot" style="background:${t.color};margin-top:6px;width:10px;height:10px;"></span>`}
+          <div class="t-body" data-tedit="${E.esc(t.id)}">
+            <div class="t-title-row">
+              <span class="t-title">${E.esc(t.title)}</span>
+              ${kindBadge}
+            </div>
+            <div class="t-meta">
+              ${(t.kind === 'permanent' || t.kind === 'longterm') ? `Target ${E.fmtHrsCompact(t.weeklyGoalMin || 0)}/wk` : `Est. ${E.fmtDur(t.estMin || 30)}`}
+              ${slotCount ? ` · ${slotCount} slot${slotCount > 1 ? 's' : ''}` : ''}
+              ${t.note ? ` · ${E.esc(t.note)}` : ''}
+            </div>
+          </div>
+        </div>
+        ${dlHtml}
+        ${weekHtml}
+        ${msHtml}
+        <div class="t-actions">
+          <div class="t-actions-left">
+            <button class="btn btn-ghost btn-sm" data-tedit="${E.esc(t.id)}" type="button">Edit</button>
+            ${(isLtView || t.kind === 'permanent') ? `<button class="btn btn-ghost btn-sm" data-tarch="${E.esc(t.id)}" type="button">Archive</button>` : ''}
+          </div>
+          <button class="btn btn-sm" style="border-color:${E.hexToRgba(t.color, 0.5)};color:#fff;" data-tslot="${E.esc(t.id)}" type="button">+ Slot</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindTaskCardEvents(root) {
+    root.querySelectorAll('[data-tchk]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const t = E.state.tasks.find((x) => x.id === btn.dataset.tchk);
+        if (!t || t.kind !== 'temporary') return;
+        t.done = true;
+        t.doneAt = E.todayKey();
+        t.archived = true;
+        t.archivedAt = E.todayKey();
+        E.save();
+        burst(btn, t.color || '#34d399');
+        setTimeout(() => {
+          renderAll();
+          toast('Done → moved to Archive', 'View', () => { archiveSubTab = 'completed'; switchTab('archive'); });
+        }, 200);
+      };
+    });
+    root.querySelectorAll('[data-tarch]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const t = E.state.tasks.find((x) => x.id === btn.dataset.tarch);
+        if (!t) return;
+        t.archived = true;
+        t.archivedAt = E.todayKey();
+        E.save();
+        burst(btn, t.color || '#34d399');
+        renderAll();
+        toast('Moved to Archive', 'Undo', () => {
+          t.archived = false;
+          t.archivedAt = '';
+          E.save();
+          renderAll();
+        });
+      };
+    });
+    root.querySelectorAll('[data-mstog]').forEach((row) => {
+      row.onclick = (e) => {
+        e.stopPropagation();
+        const [tid, mid] = row.dataset.mstog.split('__');
+        const t = E.state.tasks.find((x) => x.id === tid);
+        const m = t && (t.milestones || []).find((x) => x.id === mid);
+        if (!m) return;
+        m.done = !m.done;
+        E.save();
+        if (m.done) burst(row.querySelector('.ms-chk'), t.color || '#34d399');
+        renderAll();
+      };
+    });
+    root.querySelectorAll('[data-tedit]').forEach((el) => {
+      el.onclick = () => openTaskModal(el.dataset.tedit);
+    });
+    root.querySelectorAll('[data-tslot]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        openSlotModal(null, E.todayKey(), '', '', false, btn.dataset.tslot);
+      };
+    });
+  }
+
+  // TAB 3: SCHEDULE
   function renderSchedule() {
     document.getElementById('schedViewSeg').querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', b.dataset.sv === schedView);
@@ -235,12 +587,12 @@
 
     document.getElementById('schedDateLbl').textContent = schedView === 'day'
       ? `${E.DOW_SHORT[E.dowOf(schedDateKey)]}, ${E.fmtShortDate(schedDateKey)}`
-      : `${E.fmtShortDate(weekKeys[0])} – ${E.fmtShortDate(weekKeys[6])}`;
+      : `${E.fmtShortDate(weekKeys[0])}–${E.fmtShortDate(weekKeys[6])}`;
 
     const strip = document.getElementById('schedDayStrip');
     strip.style.display = schedView === 'day' ? 'grid' : 'none';
     strip.innerHTML = weekKeys.map((dk) => `
-      <button class="day-btn ${dk === tk ? 'is-today' : ''} ${dk === schedDateKey ? 'selected' : ''}" data-dk="${dk}">
+      <button class="day-btn ${dk === tk ? 'is-today' : ''} ${dk === schedDateKey ? 'selected' : ''}" data-dk="${dk}" type="button">
         <span class="dw">${E.DOW_LABELS[E.dowOf(dk)]}</span>
         <span class="dn">${E.parseKey(dk).getDate()}</span>
       </button>
@@ -266,13 +618,11 @@
     for (let h = 0; h < 24; h++) {
       html += `<div class="hr-line" style="top:${h * E.HOUR_PX}px"><span class="hr-lbl">${E.fmtHrLbl(h)}</span></div>`;
     }
-
     pockets.forEach((p) => {
       const top = (p.startMin / 60) * E.HOUR_PX + 1;
       const height = Math.max(12, ((p.endMin - p.startMin) / 60) * E.HOUR_PX - 2);
       html += `<div class="ev ev-pocket" style="top:${top}px;height:${height}px" data-ps="${p.startMin}" data-pe="${p.endMin}"><div class="p-txt">+ Pocket · ${E.fmtDur(p.endMin - p.startMin)} free</div></div>`;
     });
-
     fixed.forEach((f) => {
       const st = E.BLOCK_STYLES[f.block.style] || E.BLOCK_STYLES.school;
       const dur = f.endMin - f.startMin;
@@ -290,7 +640,6 @@
         </div>
       `;
     });
-
     slots.forEach((s) => {
       const done = !!(s.log && s.log.done);
       const dur = s.endMin - s.startMin;
@@ -300,7 +649,7 @@
         <div class="ev ev-slot ${height < 38 ? 'compact' : ''} ${done ? 'done' : ''}"
              style="top:${top}px;height:${height}px;border-color:${s.task.color};background:${E.hexToRgba(s.task.color, 0.2)}"
              data-sid="${E.esc(s.slot.id)}">
-          <button class="ev-chk ${done ? 'checked' : ''}" data-schk="${E.esc(s.logKey)}" aria-label="Toggle">${done ? '✓' : ''}</button>
+          <button class="ev-chk ${done ? 'checked' : ''}" data-schk="${E.esc(s.logKey)}" type="button">${done ? '✓' : ''}</button>
           <div class="ev-slot-body">
             <div class="ev-title">${E.esc(s.task.title)}${s.slot.repeat !== 'none' ? ' ↻' : ''}</div>
             <div class="ev-sub">${E.fmt12(E.toHHMM(s.startMin))}–${E.fmt12(E.toHHMM(s.endMin))} · ${done ? `${E.fmtDur(s.log.actualMin)} logged` : E.fmtDur(dur)}</div>
@@ -308,12 +657,10 @@
         </div>
       `;
     });
-
     if (schedDateKey === E.todayKey()) {
       const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
       html += `<div class="now-line" style="top:${(nowMin / 60) * E.HOUR_PX}px"></div>`;
     }
-
     canvas.innerHTML = html;
 
     canvas.querySelectorAll('[data-ps]').forEach((el) => {
@@ -326,7 +673,7 @@
       btn.onclick = (e) => {
         e.stopPropagation();
         const seg = slots.find((x) => x.logKey === btn.dataset.schk);
-        if (seg) toggleSlotDone(seg);
+        if (seg) toggleSlotDone(seg, btn);
       };
     });
     canvas.querySelectorAll('[data-sid]').forEach((el) => {
@@ -344,7 +691,7 @@
     const tk = E.todayKey();
     const head = document.getElementById('weekHead');
     head.innerHTML = `<div></div>` + weekKeys.map((dk) => `
-      <button class="${dk === tk ? 'is-today' : ''} ${dk === schedDateKey ? 'selected' : ''}" data-wkd="${dk}">
+      <button class="${dk === tk ? 'is-today' : ''} ${dk === schedDateKey ? 'selected' : ''}" data-wkd="${dk}" type="button">
         <span>${E.DOW_LABELS[E.dowOf(dk)]}</span>
         <span style="font-size:12px;">${E.parseKey(dk).getDate()}</span>
       </button>
@@ -383,105 +730,97 @@
     document.getElementById('weekScroll').scrollTop = 6 * E.WK_HOUR_PX;
   }
 
-  // TASKS
-  function renderTasks() {
-    document.getElementById('taskFilterSeg').querySelectorAll('button').forEach((b) => {
-      b.classList.toggle('active', b.dataset.tf === taskFilter);
+  // TAB 4: ARCHIVE & UPDATES LIBRARY
+  function renderArchive() {
+    document.getElementById('archiveSeg').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.as === archiveSubTab);
     });
-    const perms = E.state.tasks.filter((t) => t.kind === 'permanent');
-    const tempsActive = E.state.tasks.filter((t) => t.kind === 'temporary' && !t.done);
-    const tempsDone = E.state.tasks.filter((t) => t.kind === 'temporary' && t.done);
-    const weekKeys = E.getWeekKeys(0);
+    const controls = document.getElementById('archControls');
+    const container = document.getElementById('archiveContainer');
+    const badge = document.getElementById('archiveCountBadge');
 
-    let html = '';
-    if (taskFilter === 'all' || taskFilter === 'permanent') {
-      html += `<div class="section-lbl"><span>Permanent / Ongoing</span><span>${perms.length}</span></div>`;
-      html += perms.length ? perms.map((t) => renderTaskCard(t, weekKeys)).join('') : `<div class="empty-box">No permanent goals yet.</div>`;
-    }
-    if (taskFilter === 'all' || taskFilter === 'temporary') {
-      html += `<div class="section-lbl"><span>Temporary / To-Do</span><span>${tempsActive.length} open</span></div>`;
-      html += tempsActive.length ? tempsActive.map((t) => renderTaskCard(t, weekKeys)).join('') : `<div class="empty-box">Inbox zero! Tap <strong>+ Task</strong> to add one.</div>`;
-      if (tempsDone.length) {
-        html += `<div class="section-lbl"><span>Completed</span><span>${tempsDone.length}</span></div>`;
-        html += tempsDone.map((t) => renderTaskCard(t, weekKeys)).join('');
-      }
-    }
-
-    const container = document.getElementById('tasksContainer');
-    container.innerHTML = html;
-
-    container.querySelectorAll('[data-tchk]').forEach((btn) => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const t = E.state.tasks.find((x) => x.id === btn.dataset.tchk);
-        if (!t || t.kind !== 'temporary') return;
-        t.done = !t.done;
-        t.doneAt = t.done ? E.todayKey() : '';
-        E.save();
-        renderAll();
-        toast(t.done ? 'Task checked off!' : 'Reopened task');
-      };
-    });
-    container.querySelectorAll('[data-tedit]').forEach((el) => {
-      el.onclick = () => openTaskModal(el.dataset.tedit);
-    });
-    container.querySelectorAll('[data-tslot]').forEach((btn) => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        openSlotModal(null, E.todayKey(), '', '', false, btn.dataset.tslot);
-      };
-    });
-  }
-
-  function renderTaskCard(t, weekKeys) {
-    const dl = E.deadlineMeta(t);
-    let weekHtml = '';
-    if (t.kind === 'permanent' && t.weeklyGoalMin) {
-      let actMin = 0;
-      Object.values(E.state.logs).forEach((l) => {
-        if (l && l.done && l.taskId === t.id && weekKeys.includes(l.date)) actMin += Number(l.actualMin) || 0;
-      });
-      weekHtml = `
-        <div class="deadline-box">
-          <div class="dl-head"><span class="muted">This week</span><span style="color:${t.color}">${E.fmtHrsCompact(actMin)} / ${E.fmtHrsCompact(t.weeklyGoalMin)}</span></div>
-          <div class="dl-track"><div class="dl-fill" style="width:${Math.min(100, (actMin / t.weeklyGoalMin) * 100).toFixed(1)}%;background:${t.color}"></div></div>
+    if (archiveSubTab === 'updates') {
+      controls.style.display = 'none';
+      badge.textContent = `${E.CHANGELOG.length} versions`;
+      container.innerHTML = E.CHANGELOG.map((rel) => `
+        <div class="changelog-card ${rel.latest ? 'latest' : ''}">
+          <div class="cl-head">
+            <div class="cl-ver">${E.esc(rel.version)} ${rel.latest ? `<span class="ver-pill">Current</span>` : ''}</div>
+            <span class="muted">${E.esc(rel.date)}</span>
+          </div>
+          <div style="font-size:13px;font-weight:700;margin-bottom:6px;">${E.esc(rel.title)}</div>
+          <ul class="cl-list">${rel.notes.map((n) => `<li>${E.esc(n)}</li>`).join('')}</ul>
         </div>
-      `;
+      `).join('');
+      return;
     }
-    const dlHtml = dl ? `
-      <div class="deadline-box">
-        <div class="dl-head"><span class="muted">${dl.labelLeft}</span><span style="color:${dl.color}">${dl.labelRight}</span></div>
-        <div class="dl-track"><div class="dl-fill" style="width:${dl.pct.toFixed(1)}%;background:${dl.color}"></div></div>
-      </div>
-    ` : '';
-    const slotCount = E.state.slots.filter((s) => s.taskId === t.id).length;
 
-    return `
-      <div class="task-card ${t.done ? 'done' : ''}" style="border-left-color:${t.color}">
-        <div class="t-top">
-          ${t.kind === 'temporary'
-            ? `<button class="chk-box ${t.done ? 'checked' : ''}" data-tchk="${E.esc(t.id)}">${t.done ? '✓' : ''}</button>`
-            : `<span class="dot" style="background:${t.color};margin-top:6px;width:10px;height:10px;"></span>`}
-          <div class="t-body" data-tedit="${E.esc(t.id)}">
-            <div class="t-title-row">
-              <span class="t-title">${E.esc(t.title)}</span>
-              <span class="kind-pill ${t.kind === 'permanent' ? 'kind-perm' : 'kind-temp'}">${t.kind === 'permanent' ? 'Perm' : 'Temp'}</span>
+    controls.style.display = 'block';
+    document.getElementById('archFilterSeg').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.af === archiveFilter);
+    });
+
+    const q = (document.getElementById('archSearch').value || '').trim().toLowerCase();
+    const archived = E.state.tasks
+      .filter((t) => E.isTaskArchived(t))
+      .filter((t) => archiveFilter === 'all' || t.kind === archiveFilter)
+      .filter((t) => !q || t.title.toLowerCase().includes(q) || (t.note || '').toLowerCase().includes(q))
+      .sort((a, b) => (b.archivedAt || b.doneAt || '').localeCompare(a.archivedAt || a.doneAt || ''));
+
+    badge.textContent = `${archived.length} item${archived.length === 1 ? '' : 's'}`;
+
+    if (!archived.length) {
+      container.innerHTML = `<div class="empty-box">Nothing archived yet.<br/>Finished to-dos and archived goals appear here automatically.</div>`;
+      return;
+    }
+
+    container.innerHTML = archived.map((t) => {
+      const dl = E.deadlineMeta(t);
+      const loggedMin = E.getTotalLoggedMin(t.id);
+      const ms = t.milestones || [];
+      const msTxt = ms.length ? ` · ${ms.filter((m) => m.done).length}/${ms.length} steps` : '';
+      const when = t.archivedAt || t.doneAt ? `Archived ${E.fmtShortDate(t.archivedAt || t.doneAt)}` : 'Archived';
+      const kindLbl = t.kind === 'longterm' ? 'Long-Term' : t.kind === 'permanent' ? 'Habit' : 'To-Do';
+      return `
+        <div class="arch-card" style="border-left-color:${t.color || '#34d399'}">
+          <div class="arch-top">
+            <div>
+              <div class="arch-title">${E.esc(t.title)}</div>
+              <div class="arch-meta">${when}${loggedMin ? ` · ${E.fmtDur(loggedMin)} logged` : ''}${msTxt}${dl ? ` · ${dl.labelRight}` : ''}</div>
             </div>
-            <div class="t-meta">
-              ${t.kind === 'permanent' ? `Goal ${E.fmtHrsCompact(t.weeklyGoalMin || 0)}/wk` : `Est. ${E.fmtDur(t.estMin || 30)}`}
-              ${slotCount ? ` · ${slotCount} slot${slotCount > 1 ? 's' : ''}` : ''}
-              ${t.note ? ` · ${E.esc(t.note)}` : ''}
-            </div>
+            <span class="kind-pill ${t.kind === 'longterm' ? 'kind-lt' : t.kind === 'permanent' ? 'kind-perm' : 'kind-temp'}">${kindLbl}</span>
+          </div>
+          <div class="arch-actions">
+            <button class="btn btn-sm" data-restore="${E.esc(t.id)}" type="button">Restore</button>
+            <button class="btn btn-danger btn-sm" data-perm-del="${E.esc(t.id)}" type="button">Delete</button>
           </div>
         </div>
-        ${dlHtml}
-        ${weekHtml}
-        <div class="t-actions">
-          <button class="btn btn-ghost btn-sm" data-tedit="${E.esc(t.id)}">Edit</button>
-          <button class="btn btn-sm" style="border-color:${E.hexToRgba(t.color, 0.5)};color:#fff;" data-tslot="${E.esc(t.id)}">+ Slot into Pocket</button>
-        </div>
-      </div>
-    `;
+      `;
+    }).join('');
+
+    container.querySelectorAll('[data-restore]').forEach((btn) => {
+      btn.onclick = () => {
+        const t = E.state.tasks.find((x) => x.id === btn.dataset.restore);
+        if (!t) return;
+        t.archived = false;
+        t.archivedAt = '';
+        if (t.kind === 'temporary') { t.done = false; t.doneAt = ''; }
+        E.save();
+        renderAll();
+        toast(`Restored "${t.title}"`);
+      };
+    });
+    container.querySelectorAll('[data-perm-del]').forEach((btn) => {
+      btn.onclick = () => {
+        if (!confirm('Permanently delete this archived item?')) return;
+        const id = btn.dataset.permDel;
+        E.state.tasks = E.state.tasks.filter((x) => x.id !== id);
+        E.state.slots = E.state.slots.filter((s) => s.taskId !== id);
+        E.save();
+        renderAll();
+        toast('Deleted permanently');
+      };
+    });
   }
 
   // MODALS
@@ -570,25 +909,50 @@
     toast('Block deleted');
   };
 
+  // TASK / LONG-TERM MODAL
   function renderSwatches() {
     const el = document.getElementById('tskSwatches');
     el.innerHTML = E.SWATCHES.map((hex) => `<button type="button" class="swatch ${pickedTaskColor === hex ? 'on' : ''}" style="background:${hex}" data-hex="${hex}"></button>`).join('');
     el.querySelectorAll('.swatch').forEach((b) => { b.onclick = () => { pickedTaskColor = b.dataset.hex; renderSwatches(); }; });
   }
+  function renderDraftMilestones() {
+    const el = document.getElementById('tskMilestonesList');
+    el.innerHTML = draftMilestones.map((m, idx) => `
+      <div class="ms-edit-item">
+        <span>${m.done ? '✓ ' : ''}${E.esc(m.title)}</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-msdel="${idx}" style="padding:2px 6px;color:var(--red);">✕</button>
+      </div>
+    `).join('');
+    el.querySelectorAll('[data-msdel]').forEach((b) => {
+      b.onclick = () => { draftMilestones.splice(Number(b.dataset.msdel), 1); renderDraftMilestones(); };
+    });
+  }
+  document.getElementById('tskMsAddBtn').onclick = () => {
+    const inp = document.getElementById('tskMsInput');
+    const txt = inp.value.trim();
+    if (!txt) return;
+    draftMilestones.push({ id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, title: txt, done: false });
+    inp.value = '';
+    renderDraftMilestones();
+  };
+
   function syncTaskKindUI() {
-    const isPerm = document.getElementById('tskKind').value === 'permanent';
-    document.getElementById('tskGoalWrap').style.display = isPerm ? 'block' : 'none';
-    document.getElementById('tskEstWrap').style.display = isPerm ? 'none' : 'block';
+    const k = document.getElementById('tskKind').value;
+    const isGoalLike = k === 'permanent' || k === 'longterm';
+    document.getElementById('tskGoalWrap').style.display = isGoalLike ? 'block' : 'none';
+    document.getElementById('tskEstWrap').style.display = isGoalLike ? 'none' : 'block';
+    document.getElementById('tskMilestonesWrap').style.display = k === 'longterm' ? 'block' : 'none';
   }
   document.getElementById('tskKind').onchange = syncTaskKindUI;
 
-  function openTaskModal(taskId) {
+  function openTaskModal(taskId, defaultKind = 'temporary') {
     editTaskId = taskId || null;
     const delBtn = document.getElementById('tskDelBtn');
+    const archBtn = document.getElementById('tskArchBtn');
     if (editTaskId) {
       const t = E.state.tasks.find((x) => x.id === editTaskId);
       if (!t) return;
-      document.getElementById('taskModalTitle').textContent = 'Edit Task';
+      document.getElementById('taskModalTitle').textContent = t.kind === 'longterm' ? 'Edit Long-Term Goal' : 'Edit Task';
       document.getElementById('tskKind').value = t.kind;
       document.getElementById('tskTitle').value = t.title;
       document.getElementById('tskGoalHrs').value = ((t.weeklyGoalMin || 120) / 60).toFixed(1).replace(/\.0$/, '');
@@ -597,25 +961,33 @@
       document.getElementById('tskDeadline').value = t.deadline || '';
       document.getElementById('tskNote').value = t.note || '';
       pickedTaskColor = t.color || E.SWATCHES[0];
+      draftMilestones = (t.milestones || []).map((m) => ({ ...m }));
       delBtn.style.display = 'inline-flex';
+      archBtn.style.display = 'inline-flex';
     } else {
-      document.getElementById('taskModalTitle').textContent = 'New Task';
-      document.getElementById('tskKind').value = taskFilter === 'permanent' ? 'permanent' : 'temporary';
+      document.getElementById('taskModalTitle').textContent = defaultKind === 'longterm' ? 'New Long-Term Goal' : 'New Task';
+      document.getElementById('tskKind').value = defaultKind;
       document.getElementById('tskTitle').value = '';
-      document.getElementById('tskGoalHrs').value = '3';
+      document.getElementById('tskGoalHrs').value = defaultKind === 'longterm' ? '5' : '2';
       document.getElementById('tskEstMin').value = '45';
       document.getElementById('tskCreated').value = E.todayKey();
       document.getElementById('tskDeadline').value = '';
       document.getElementById('tskNote').value = '';
-      pickedTaskColor = E.SWATCHES[0];
+      pickedTaskColor = defaultKind === 'longterm' ? '#a78bfa' : E.SWATCHES[1];
+      draftMilestones = [];
       delBtn.style.display = 'none';
+      archBtn.style.display = 'none';
     }
+    document.getElementById('tskMsInput').value = '';
     renderSwatches();
+    renderDraftMilestones();
     syncTaskKindUI();
     openModal('taskModal');
   }
 
-  document.getElementById('addTaskBtn').onclick = () => openTaskModal(null);
+  document.getElementById('addTaskBtn').onclick = () => openTaskModal(null, taskFilter === 'permanent' ? 'permanent' : 'temporary');
+  document.getElementById('addLtBtn').onclick = () => openTaskModal(null, 'longterm');
+
   document.getElementById('tskSaveBtn').onclick = () => {
     const kind = document.getElementById('tskKind').value;
     const title = document.getElementById('tskTitle').value.trim();
@@ -625,19 +997,32 @@
     const estMin = Math.max(5, Number(document.getElementById('tskEstMin').value) || 45);
     const weeklyGoalMin = Math.max(30, Math.round((Number(document.getElementById('tskGoalHrs').value) || 2) * 60));
 
-    if (!title) return toast('Enter a task name');
-    const payload = { kind, title, createdAt, deadline, note, color: pickedTaskColor, estMin, weeklyGoalMin };
+    if (!title) return toast('Enter a title');
+    const payload = {
+      kind, title, createdAt, deadline, note, color: pickedTaskColor,
+      estMin, weeklyGoalMin, milestones: kind === 'longterm' ? draftMilestones : []
+    };
     if (editTaskId) {
       const t = E.state.tasks.find((x) => x.id === editTaskId);
       if (t) Object.assign(t, payload);
-      toast('Task updated');
+      toast('Saved!');
     } else {
-      E.state.tasks.push({ id: `t_${Date.now()}`, done: false, doneAt: '', ...payload });
-      toast('Task created');
+      E.state.tasks.push({ id: `t_${Date.now()}`, done: false, doneAt: '', archived: false, archivedAt: '', ...payload });
+      toast(kind === 'longterm' ? 'Goal added!' : 'Task created!');
     }
     E.save();
     closeModal('taskModal');
     renderAll();
+  };
+  document.getElementById('tskArchBtn').onclick = () => {
+    const t = E.state.tasks.find((x) => x.id === editTaskId);
+    if (!t) return;
+    t.archived = true;
+    t.archivedAt = E.todayKey();
+    E.save();
+    closeModal('taskModal');
+    renderAll();
+    toast('Moved to Archive');
   };
   document.getElementById('tskDelBtn').onclick = () => {
     E.state.tasks = E.state.tasks.filter((x) => x.id !== editTaskId);
@@ -645,15 +1030,43 @@
     E.save();
     closeModal('taskModal');
     renderAll();
-    toast('Task deleted');
+    toast('Deleted');
   };
 
+  // SLOT MODAL (with active pocket chip highlight + autofill flash!)
   function syncSlotRepeatUI() {
     const rep = document.getElementById('slotRepeat').value;
     document.getElementById('slotDaysWrap').style.display = rep === 'weekdays' ? 'block' : 'none';
     document.getElementById('slotEndDateWrap').style.display = rep === 'none' ? 'none' : 'block';
   }
   document.getElementById('slotRepeat').onchange = syncSlotRepeatUI;
+
+  function highlightMatchingPocketChip() {
+    const sVal = document.getElementById('slotStart').value;
+    const eVal = document.getElementById('slotEnd').value;
+    const sMin = E.toMin(sVal);
+    const eMin = E.toMin(eVal);
+    document.querySelectorAll('#slotPocketPicks .p-chip').forEach((btn) => {
+      const ps = E.toMin(btn.dataset.pkS);
+      const pe = E.toMin(btn.dataset.pkE);
+      const inside = sVal && eVal && sMin >= ps && eMin <= pe && eMin > sMin;
+      btn.classList.toggle('active', inside);
+      const raw = btn.dataset.rawLabel;
+      btn.textContent = inside ? `✓ ${raw}` : raw;
+    });
+  }
+
+  function applyPocketFill(ps, pe, shouldFlash = true) {
+    activePocketRange = { s: ps, e: pe };
+    const task = E.state.tasks.find((t) => t.id === document.getElementById('slotTaskSel').value);
+    const pStart = E.toMin(ps);
+    const pEnd = E.toMin(pe);
+    const dur = task && task.estMin ? Math.min(pEnd - pStart, task.estMin) : pEnd - pStart;
+    document.getElementById('slotStart').value = ps;
+    document.getElementById('slotEnd').value = E.toHHMM(pStart + Math.max(10, dur));
+    highlightMatchingPocketChip();
+    if (shouldFlash) flashInputs(['slotStart', 'slotEnd']);
+  }
 
   function renderSlotPocketPicks() {
     const dk = document.getElementById('slotDate').value || E.todayKey();
@@ -663,32 +1076,44 @@
       el.innerHTML = `<span class="muted">No open pockets left on this day.</span>`;
       return;
     }
-    el.innerHTML = pockets.map((p) => `
-      <button type="button" class="p-chip" data-pk-s="${E.toHHMM(p.startMin)}" data-pk-e="${E.toHHMM(p.endMin)}">
-        ${E.fmt12(E.toHHMM(p.startMin))}–${E.fmt12(E.toHHMM(p.endMin))} (${E.fmtDur(p.endMin - p.startMin)})
-      </button>
-    `).join('');
+    el.innerHTML = pockets.map((p) => {
+      const ps = E.toHHMM(p.startMin);
+      const pe = E.toHHMM(p.endMin);
+      const lbl = `${E.fmt12(ps)}–${E.fmt12(pe)} (${E.fmtDur(p.endMin - p.startMin)})`;
+      return `<button type="button" class="p-chip" data-pk-s="${ps}" data-pk-e="${pe}" data-raw-label="${lbl}">${lbl}</button>`;
+    }).join('');
     el.querySelectorAll('.p-chip').forEach((btn) => {
-      btn.onclick = () => {
-        document.getElementById('slotStart').value = btn.dataset.pkS;
-        const task = E.state.tasks.find((t) => t.id === document.getElementById('slotTaskSel').value);
-        const pStart = E.toMin(btn.dataset.pkS);
-        const pEnd = E.toMin(btn.dataset.pkE);
-        document.getElementById('slotEnd').value = E.toHHMM(task && task.estMin ? Math.min(pEnd, pStart + task.estMin) : pEnd);
-      };
+      btn.onclick = () => applyPocketFill(btn.dataset.pkS, btn.dataset.pkE, true);
     });
+    highlightMatchingPocketChip();
   }
-  document.getElementById('slotDate').onchange = renderSlotPocketPicks;
+
+  document.getElementById('slotDate').onchange = () => {
+    activePocketRange = null;
+    renderSlotPocketPicks();
+  };
+  document.getElementById('slotStart').oninput = highlightMatchingPocketChip;
+  document.getElementById('slotEnd').oninput = highlightMatchingPocketChip;
+  document.getElementById('slotTaskSel').onchange = () => {
+    if (activePocketRange) applyPocketFill(activePocketRange.s, activePocketRange.e, true);
+  };
 
   function openSlotModal(slotId, dateKey, preStart, preEnd, fromPocket = false, preTaskId = '') {
-    if (!E.state.tasks.length && !slotId) {
+    const assignable = E.state.tasks.filter((t) => !t.archived);
+    if (!assignable.length && !slotId) {
       if (fromPocket) return openBlockModal(null, preStart, preEnd);
-      toast('Create a task first!');
-      return openTaskModal(null);
+      toast('Create a task or goal first!');
+      return openTaskModal(null, 'temporary');
     }
     editSlotId = slotId || null;
+    activePocketRange = null;
+
     const sel = document.getElementById('slotTaskSel');
-    sel.innerHTML = E.state.tasks.map((t) => `<option value="${E.esc(t.id)}">${E.esc(t.title)} (${t.kind === 'permanent' ? 'Perm' : 'Temp'})</option>`).join('');
+    sel.innerHTML = assignable.map((t) => {
+      const k = t.kind === 'longterm' ? 'Goal' : t.kind === 'permanent' ? 'Habit' : 'To-Do';
+      return `<option value="${E.esc(t.id)}">${E.esc(t.title)} (${k})</option>`;
+    }).join('');
+
     const delBtn = document.getElementById('slotDelBtn');
     const altBtn = document.getElementById('slotAddBlockAltBtn');
 
@@ -707,26 +1132,9 @@
       altBtn.style.display = 'none';
     } else {
       document.getElementById('slotModalTitle').textContent = 'Assign to Time Pocket';
-      if (preTaskId && E.state.tasks.some((t) => t.id === preTaskId)) sel.value = preTaskId;
+      if (preTaskId && assignable.some((t) => t.id === preTaskId)) sel.value = preTaskId;
       const dk = dateKey || E.todayKey();
       document.getElementById('slotDate').value = dk;
-      const task = E.state.tasks.find((t) => t.id === sel.value);
-      if (preStart && preEnd) {
-        const pS = E.toMin(preStart);
-        const pE = E.toMin(preEnd);
-        document.getElementById('slotStart').value = preStart;
-        document.getElementById('slotEnd').value = E.toHHMM(task && task.estMin && pS + task.estMin < pE ? pS + task.estMin : pE);
-      } else {
-        const pockets = E.computeOpenPockets(dk, true);
-        if (pockets.length) {
-          const p = pockets[0];
-          document.getElementById('slotStart').value = E.toHHMM(p.startMin);
-          document.getElementById('slotEnd').value = E.toHHMM(task && task.estMin && p.startMin + task.estMin < p.endMin ? p.startMin + task.estMin : p.endMin);
-        } else {
-          document.getElementById('slotStart').value = '18:00';
-          document.getElementById('slotEnd').value = '19:00';
-        }
-      }
       document.getElementById('slotRepeat').value = 'none';
       document.getElementById('slotEndDate').value = '';
       buildDowChips('slotDowChips', [E.dowOf(dk)]);
@@ -736,6 +1144,17 @@
         closeModal('slotModal');
         openBlockModal(null, document.getElementById('slotStart').value, preEnd || document.getElementById('slotEnd').value);
       };
+
+      if (preStart && preEnd) {
+        applyPocketFill(preStart, preEnd, false);
+      } else {
+        const pockets = E.computeOpenPockets(dk, true);
+        if (pockets.length) applyPocketFill(E.toHHMM(pockets[0].startMin), E.toHHMM(pockets[0].endMin), false);
+        else {
+          document.getElementById('slotStart').value = '18:00';
+          document.getElementById('slotEnd').value = '19:00';
+        }
+      }
     }
     renderSlotPocketPicks();
     syncSlotRepeatUI();
@@ -777,6 +1196,7 @@
     toast('Assignment removed');
   };
 
+  // LOG MODAL
   function openLogModal(logKey) {
     const log = E.state.logs[logKey];
     if (!log) return;
@@ -804,7 +1224,6 @@
     openModal('settingsModal');
   };
   document.getElementById('countdownPill').onclick = () => document.getElementById('settingsBtn').click();
-
   document.getElementById('saveCdBtn').onclick = () => {
     E.state.countdownLabel = document.getElementById('setCdLabel').value.trim() || 'Goal';
     E.state.countdownDate = document.getElementById('setCdDate').value;
@@ -812,17 +1231,15 @@
     renderHeader();
     toast('Countdown updated');
   };
-
   document.getElementById('exportBtn').onclick = () => {
     const blob = new Blob([JSON.stringify(E.state, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `lockin-v2-backup-${E.todayKey()}.json`;
+    a.download = `lockin-v3-backup-${E.todayKey()}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
     toast('Backup exported');
   };
-
   document.getElementById('importBtn').onclick = () => document.getElementById('importFile').click();
   document.getElementById('importFile').onchange = (e) => {
     const file = e.target.files[0];
@@ -841,7 +1258,6 @@
     r.readAsText(file);
     e.target.value = '';
   };
-
   document.getElementById('resetSampleBtn').onclick = () => {
     if (!confirm('Restore sample routine and overwrite current data?')) return;
     E.replaceState(E.buildSampleState());
@@ -850,14 +1266,14 @@
     toast('Sample routine restored');
   };
   document.getElementById('clearAllBtn').onclick = () => {
-    if (!confirm('Erase everything and start with a blank scheduler?')) return;
+    if (!confirm('Erase everything and start blank?')) return;
     E.replaceState(E.blankState());
     closeModal('settingsModal');
     renderAll();
     toast('Blank slate ready!');
   };
 
-  // NAV & MODAL WIRING
+  // MODALS
   function openModal(id) { document.getElementById(id).classList.add('open'); }
   function closeModal(id) { document.getElementById(id).classList.remove('open'); }
   document.querySelectorAll('.modal-bg').forEach((bg) => {
@@ -867,42 +1283,116 @@
     b.onclick = () => closeModal(b.dataset.close);
   });
 
-  function switchTab(tab) {
-    activeTab = tab;
-    document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
-    document.getElementById(`view-${tab}`).classList.add('active');
-    document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-    renderAll();
+  // TWO-STAGE DIRECTION-AWARE SLIDING TAB SWITCH (0.25s slide -> inner reveal)
+  function switchTab(nextTab) {
+    if (nextTab === activeTab) return;
+    const prevTab = activeTab;
+    const oldIdx = E.TAB_ORDER.indexOf(prevTab);
+    const newIdx = E.TAB_ORDER.indexOf(nextTab);
+    const dir = newIdx > oldIdx ? 1 : -1;
+
+    activeTab = nextTab;
+
+    document.querySelectorAll('.nav-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === nextTab);
+    });
+
+    const token = ++transitionToken;
+    clearTimeout(slideTimer);
+    clearTimeout(revealTimer);
+    document.querySelectorAll('.view').forEach((v) => {
+      v.classList.remove('leaving', 'entering', 'content-tucked', 'content-reveal');
+      v.style.transition = '';
+      v.style.transform = '';
+      v.style.opacity = '';
+    });
+
+    const oldEl = document.getElementById(`view-${prevTab}`);
+    const newEl = document.getElementById(`view-${nextTab}`);
+
+    renderTab(nextTab);
+
+    oldEl.classList.add('active', 'leaving');
+    newEl.classList.add('active', 'entering', 'content-tucked');
+
+    oldEl.style.transform = 'translateX(0)';
+    oldEl.style.opacity = '1';
+    newEl.style.transform = `translateX(${dir * 100}%)`;
+    void newEl.offsetWidth;
+
+    requestAnimationFrame(() => {
+      if (token !== transitionToken) return;
+      oldEl.style.transition = 'transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease';
+      newEl.style.transition = 'transform 0.25s cubic-bezier(0.22, 1, 0.36, 1)';
+      oldEl.style.transform = `translateX(${-dir * 100}%)`;
+      oldEl.style.opacity = '0.55';
+      newEl.style.transform = 'translateX(0)';
+    });
+
+    slideTimer = setTimeout(() => {
+      if (token !== transitionToken) return;
+      oldEl.classList.remove('active', 'leaving');
+      oldEl.style.transition = '';
+      oldEl.style.transform = '';
+      oldEl.style.opacity = '';
+
+      newEl.classList.remove('entering', 'content-tucked');
+      newEl.classList.add('content-reveal');
+      newEl.style.transition = '';
+      newEl.style.transform = '';
+
+      if (nextTab === 'schedule' && schedView === 'day' && !didAutoScrollTimeline) {
+        didAutoScrollTimeline = true;
+        const hr = schedDateKey === E.todayKey() ? Math.max(0, new Date().getHours() - 1.5) : 6;
+        document.getElementById('timelineShell').scrollTop = hr * E.HOUR_PX;
+      }
+
+      revealTimer = setTimeout(() => {
+        if (token !== transitionToken) return;
+        newEl.classList.remove('content-reveal');
+      }, 280);
+    }, 255);
   }
+
   document.querySelectorAll('.nav-btn').forEach((b) => {
     b.onclick = () => switchTab(b.dataset.tab);
   });
 
+  // Other listeners
   document.getElementById('homePrevWk').onclick = () => { homeWeekOffset--; renderHome(); };
   document.getElementById('homeNextWk').onclick = () => { homeWeekOffset++; renderHome(); };
-  document.getElementById('homeGoTasks').onclick = () => switchTab('tasks');
+  document.getElementById('homeGoTasks').onclick = () => switchTab('longterm');
   document.getElementById('homeGoSched').onclick = () => switchTab('schedule');
 
-  document.getElementById('schedPrev').onclick = () => {
-    schedDateKey = E.addDays(schedDateKey, schedView === 'day' ? -1 : -7);
-    renderSchedule();
-  };
-  document.getElementById('schedNext').onclick = () => {
-    schedDateKey = E.addDays(schedDateKey, schedView === 'day' ? 1 : 7);
-    renderSchedule();
-  };
+  document.getElementById('schedPrev').onclick = () => { schedDateKey = E.addDays(schedDateKey, schedView === 'day' ? -1 : -7); renderSchedule(); };
+  document.getElementById('schedNext').onclick = () => { schedDateKey = E.addDays(schedDateKey, schedView === 'day' ? 1 : 7); renderSchedule(); };
   document.getElementById('schedViewSeg').querySelectorAll('button').forEach((b) => {
     b.onclick = () => { schedView = b.dataset.sv; renderSchedule(); };
   });
+
   document.getElementById('taskFilterSeg').querySelectorAll('button').forEach((b) => {
     b.onclick = () => { taskFilter = b.dataset.tf; renderTasks(); };
   });
 
+  document.getElementById('archiveSeg').querySelectorAll('button').forEach((b) => {
+    b.onclick = () => { archiveSubTab = b.dataset.as; renderArchive(); };
+  });
+  document.getElementById('archFilterSeg').querySelectorAll('button').forEach((b) => {
+    b.onclick = () => { archiveFilter = b.dataset.af; renderArchive(); };
+  });
+  document.getElementById('archSearch').oninput = () => renderArchive();
+
+  function renderTab(tab) {
+    if (tab === 'home') renderHome();
+    if (tab === 'tasks') renderTasks();
+    if (tab === 'longterm') renderLongTerm();
+    if (tab === 'schedule') renderSchedule();
+    if (tab === 'archive') renderArchive();
+  }
+
   function renderAll() {
     renderHeader();
-    if (activeTab === 'home') renderHome();
-    if (activeTab === 'schedule') renderSchedule();
-    if (activeTab === 'tasks') renderTasks();
+    renderTab(activeTab);
   }
 
   renderAll();

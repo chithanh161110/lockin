@@ -1,8 +1,49 @@
 (function () {
-  const STORAGE_KEY = 'lockin_v2_state';
+  const STORAGE_KEY_V3 = 'lockin_v3_state';
+  const STORAGE_KEY_V2 = 'lockin_v2_state';
+
+  const CHANGELOG = [
+    {
+      version: 'v0.3',
+      date: 'Dec 25, 2026',
+      latest: true,
+      title: '5-Tab Gamified UI, Long-Term Widget & Archive',
+      notes: [
+        'Added Long-Term tab for big deadline goals with sub-milestones & archive support.',
+        'Added auto-swiping iOS-style Deadline Widget carousel on Home.',
+        'Added Archive tab for completed/archived tasks plus this Updates Library.',
+        'Reordered bottom nav to Tasks · Long-Term · Home · Schedule · Archive with growing active tab.',
+        'Added direction-aware 0.25s sliding tab transitions with staged text/button reveal.',
+        'Fixed iPhone XS Max date/time pill alignment, overflow & zoom issues.',
+        'Added active pocket chip highlight + autofill flash on Start/End inputs.'
+      ]
+    },
+    {
+      version: 'v0.2',
+      date: 'Dec 25, 2026',
+      latest: false,
+      title: '3-Layer Scheduler & Multi-File PWA',
+      notes: [
+        'Separated Fixed Time Blocks, Auto-Generated Time Pockets & Task Pool.',
+        'Added Home Planned vs Actual 7-day bar graph with weekly switching.',
+        'Added Google Calendar-style Day/Week timeline with cross-midnight Sleep blocks.',
+        'Added repeating pocket assignments & created → deadline time-left bars.',
+        'Split codebase into modular files with offline service worker support.'
+      ]
+    },
+    {
+      version: 'v0.1',
+      date: 'Dec 25, 2026',
+      latest: false,
+      title: 'Initial Alpha Prototype',
+      notes: [
+        'Single-file iOS web scheduler preloaded with weekday & weekend class blocks.',
+        'Added flexible noon nap shifter and early Focus lock prototype.'
+      ]
+    }
+  ];
 
   const pad = (n) => String(n).padStart(2, '0');
-
   function todayKey() {
     const d = new Date();
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -80,22 +121,46 @@
       countdownLabel: 'Gifted Exam',
       countdownDate: examEnd,
       blocks: [
-        { id: 'b_sleep', title: 'Sleep', start: '23:00', end: '06:30', type: 'permanent', days: [0,1,2,3,4,5,6], style: 'sleep', note: 'Cross-midnight solid block' },
-        { id: 'b_sch1',  title: 'School (Morning)', start: '07:00', end: '12:00', type: 'permanent', days: [1,2,3,4,5], style: 'school' },
-        { id: 'b_nap',   title: 'Noon Nap', start: '12:20', end: '13:20', type: 'permanent', days: [1,2,3,4,5], style: 'nap', note: 'Alarm ~1:15 PM' },
-        { id: 'b_sch2',  title: 'School (Afternoon)', start: '13:30', end: '15:30', type: 'permanent', days: [1,2,3,4,5], style: 'school' },
-        { id: 'b_sis',   title: 'Pick up sis', start: '16:00', end: '16:30', type: 'permanent', days: [1,2,3,4,5], style: 'life' },
-        { id: 'b_ex_mw', title: 'Extra Class', start: '19:00', end: '21:30', type: 'permanent', days: [1,3], style: 'extra' },
-        { id: 'b_ex_tt', title: 'Extra Class', start: '17:15', end: '20:00', type: 'permanent', days: [2,4], style: 'extra' },
-        { id: 'b_ex_sa', title: 'Extra Class', start: '07:00', end: '11:00', type: 'permanent', days: [6], style: 'extra' },
-        { id: 'b_nap_wk', title: 'Long Noon Nap', start: '12:30', end: '15:00', type: 'permanent', days: [0,6], style: 'nap', note: 'Adjust if wake time varies' }
+        { id: 'b_sleep',  title: 'Sleep', start: '23:00', end: '06:30', type: 'permanent', days: [0,1,2,3,4,5,6], style: 'sleep' },
+        { id: 'b_sch1',   title: 'School (Morning)', start: '07:00', end: '12:00', type: 'permanent', days: [1,2,3,4,5], style: 'school' },
+        { id: 'b_nap',    title: 'Noon Nap', start: '12:20', end: '13:20', type: 'permanent', days: [1,2,3,4,5], style: 'nap' },
+        { id: 'b_sch2',   title: 'School (Afternoon)', start: '13:30', end: '15:30', type: 'permanent', days: [1,2,3,4,5], style: 'school' },
+        { id: 'b_sis',    title: 'Pick up sis', start: '16:00', end: '16:30', type: 'permanent', days: [1,2,3,4,5], style: 'life' },
+        { id: 'b_ex_mw',  title: 'Extra Class', start: '19:00', end: '21:30', type: 'permanent', days: [1,3], style: 'extra' },
+        { id: 'b_ex_tt',  title: 'Extra Class', start: '17:15', end: '20:00', type: 'permanent', days: [2,4], style: 'extra' },
+        { id: 'b_ex_sa',  title: 'Extra Class', start: '07:00', end: '11:00', type: 'permanent', days: [6], style: 'extra' },
+        { id: 'b_nap_wk', title: 'Long Noon Nap', start: '12:30', end: '15:00', type: 'permanent', days: [0,6], style: 'nap' }
       ],
       tasks: [
-        { id: 't_exam', title: 'Gifted Student Exam', kind: 'permanent', color: '#a78bfa', weeklyGoalMin: 600, estMin: 90, createdAt: tk, deadline: examEnd, done: false, note: 'Main focus before March.' },
-        { id: 't_hw',   title: 'School Work', kind: 'permanent', color: '#22d3ee', weeklyGoalMin: 420, estMin: 60, createdAt: tk, deadline: '', done: false, note: 'Daily homework & prep.' },
-        { id: 't_uni',  title: 'Uni & Abroad Research', kind: 'permanent', color: '#f472b6', weeklyGoalMin: 120, estMin: 60, createdAt: tk, deadline: '', done: false, note: 'Scholarships, requirements, shortlist.' },
-        { id: 't_tmp1', title: 'Weekend math worksheet', kind: 'temporary', color: '#34d399', estMin: 45, createdAt: addDays(tk, -2), deadline: addDays(tk, 3), done: false, note: 'Sample assignment — edit or delete.' },
-        { id: 't_tmp2', title: 'Shortlist 5 target unis', kind: 'temporary', color: '#fbbf24', estMin: 60, createdAt: tk, deadline: addDays(tk, 11), done: false, note: 'Sample to-do — check off when done.' }
+        {
+          id: 't_exam', title: 'Gifted Student Exam', kind: 'longterm', color: '#a78bfa',
+          weeklyGoalMin: 600, estMin: 90, createdAt: tk, deadline: examEnd,
+          done: false, archived: false, note: 'Main push before March.',
+          milestones: [
+            { id: 'm1', title: 'Finish core topic notes', done: false },
+            { id: 'm2', title: 'Complete 5 timed mock papers', done: false },
+            { id: 'm3', title: 'Review weak-spot mistake log', done: false }
+          ]
+        },
+        {
+          id: 't_uni', title: 'Uni & Abroad Research', kind: 'longterm', color: '#f472b6',
+          weeklyGoalMin: 120, estMin: 60, createdAt: tk, deadline: '2027-01-31',
+          done: false, archived: false, note: 'Scholarships, requirements & shortlist.',
+          milestones: [
+            { id: 'm4', title: 'Shortlist 6–8 target universities', done: false },
+            { id: 'm5', title: 'Check scholarship & test deadlines', done: false }
+          ]
+        },
+        {
+          id: 't_hw', title: 'School Work', kind: 'permanent', color: '#22d3ee',
+          weeklyGoalMin: 420, estMin: 60, createdAt: tk, deadline: '',
+          done: false, archived: false, note: 'Daily homework & revision.', milestones: []
+        },
+        {
+          id: 't_tmp1', title: 'Weekend math worksheet', kind: 'temporary', color: '#34d399',
+          estMin: 45, createdAt: addDays(tk, -2), deadline: addDays(tk, 3),
+          done: false, archived: false, note: 'Sample assignment — edit or delete.', milestones: []
+        }
       ],
       slots: [
         { id: 's_mw_hw',  taskId: 't_hw',   start: '17:45', end: '18:45', repeat: 'weekdays', days: [1,3], startDate: startOfRoutine, endDate: '' },
@@ -124,16 +189,36 @@
     };
   }
 
+  function normalizeState(parsed, fromV2) {
+    if (!Array.isArray(parsed.blocks)) parsed.blocks = [];
+    if (!Array.isArray(parsed.tasks)) parsed.tasks = [];
+    if (!Array.isArray(parsed.slots)) parsed.slots = [];
+    if (!parsed.logs || typeof parsed.logs !== 'object') parsed.logs = {};
+    parsed.tasks.forEach((t) => {
+      if (typeof t.archived !== 'boolean') t.archived = false;
+      if (!Array.isArray(t.milestones)) t.milestones = [];
+      // Smooth v0.2 -> v0.3 upgrade: permanent tasks with deadlines become Long-Term Goals
+      if (fromV2 && t.kind === 'permanent' && t.deadline) {
+        t.kind = 'longterm';
+      }
+      if (t.kind === 'temporary' && t.done && !t.archived) {
+        t.archivedAt = t.archivedAt || t.doneAt || todayKey();
+      }
+    });
+    return parsed;
+  }
+
   function loadState() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      const parsed = raw ? JSON.parse(raw) : null;
-      if (!parsed) return buildSampleState();
-      if (!Array.isArray(parsed.blocks)) parsed.blocks = [];
-      if (!Array.isArray(parsed.tasks)) parsed.tasks = [];
-      if (!Array.isArray(parsed.slots)) parsed.slots = [];
-      if (!parsed.logs || typeof parsed.logs !== 'object') parsed.logs = {};
-      return parsed;
+      const v3 = localStorage.getItem(STORAGE_KEY_V3);
+      if (v3) return normalizeState(JSON.parse(v3), false);
+      const v2 = localStorage.getItem(STORAGE_KEY_V2);
+      if (v2) {
+        const migrated = normalizeState(JSON.parse(v2), true);
+        localStorage.setItem(STORAGE_KEY_V3, JSON.stringify(migrated));
+        return migrated;
+      }
+      return buildSampleState();
     } catch {
       return buildSampleState();
     }
@@ -171,6 +256,7 @@
   window.LockIn = {
     HOUR_PX: 64,
     WK_HOUR_PX: 44,
+    TAB_ORDER: ['tasks', 'longterm', 'home', 'schedule', 'archive'],
     MON_FIRST: [1, 2, 3, 4, 5, 6, 0],
     DOW_LABELS: ['S', 'M', 'T', 'W', 'T', 'F', 'S'],
     DOW_SHORT: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
@@ -183,21 +269,39 @@
       life:     { color: '#34d399', bg: 'rgba(52, 211, 153, 0.14)', text: '#d1fae5' },
       personal: { color: '#f472b6', bg: 'rgba(244, 114, 182, 0.16)', text: '#fce7f3' }
     },
+    CHANGELOG,
 
     state: loadState(),
     save() {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state)); } catch {}
+      try { localStorage.setItem(STORAGE_KEY_V3, JSON.stringify(this.state)); } catch {}
     },
     replaceState(next) {
-      this.state = next;
+      this.state = normalizeState(next, false);
       this.save();
     },
     buildSampleState,
     blankState,
 
-    // Helpers
     pad, todayKey, parseKey, addDays, dayDiff, dowOf, mondayOf,
     fmtShortDate, toMin, toHHMM, fmt12, fmtHrLbl, fmtDur, fmtHrsCompact, esc, hexToRgba,
+
+    isTaskActive(t) {
+      if (t.archived) return false;
+      if (t.kind === 'temporary' && t.done) return false;
+      return true;
+    },
+
+    isTaskArchived(t) {
+      return !!t.archived || (t.kind === 'temporary' && !!t.done);
+    },
+
+    getTotalLoggedMin(taskId) {
+      let sum = 0;
+      Object.values(this.state.logs).forEach((l) => {
+        if (l && l.done && l.taskId === taskId) sum += Number(l.actualMin) || 0;
+      });
+      return sum;
+    },
 
     getFixedSegments(dateKey) {
       const segs = [];
@@ -220,7 +324,7 @@
       const segs = [];
       this.state.slots.forEach((sl) => {
         if (!slotAppliesOn(sl, dateKey)) return;
-        const task = this.state.tasks.find((t) => t.id === sl.taskId);
+        const task = this.state.tasks.find((t) => t.id === sl.taskId && !t.archived);
         if (!task) return;
         const s = toMin(sl.start);
         const e = toMin(sl.end);
@@ -268,19 +372,20 @@
       const leftDays = dayDiff(tk, task.deadline);
       const elapsedDays = dayDiff(created, tk);
 
-      if (task.done && task.kind === 'temporary') {
-        const margin = dayDiff(task.doneAt || tk, task.deadline);
+      if (task.done || task.archived) {
+        const doneDay = task.doneAt || task.archivedAt || tk;
+        const margin = dayDiff(doneDay, task.deadline);
         return {
-          pct: 100, color: '#34d399',
+          pct: 100, color: '#34d399', leftDays,
           labelLeft: `${fmtShortDate(created)} → ${fmtShortDate(task.deadline)}`,
           labelRight: margin >= 0 ? `Done (${margin}d early)` : `Done (${Math.abs(margin)}d late)`
         };
       }
       if (leftDays < 0) {
-        return { pct: 100, color: '#f87171', labelLeft: `${fmtShortDate(created)} → ${fmtShortDate(task.deadline)}`, labelRight: `Overdue ${Math.abs(leftDays)}d` };
+        return { pct: 100, color: '#f87171', leftDays, labelLeft: `${fmtShortDate(created)} → ${fmtShortDate(task.deadline)}`, labelRight: `Overdue ${Math.abs(leftDays)}d` };
       }
       if (leftDays === 0) {
-        return { pct: 100, color: '#f87171', labelLeft: `${fmtShortDate(created)} → ${fmtShortDate(task.deadline)}`, labelRight: 'Due today!' };
+        return { pct: 100, color: '#f87171', leftDays, labelLeft: `${fmtShortDate(created)} → ${fmtShortDate(task.deadline)}`, labelRight: 'Due today!' };
       }
       const pctElapsed = totalDays <= 0 ? 0 : Math.max(0, Math.min(100, (elapsedDays / totalDays) * 100));
       const pctLeft = 100 - pctElapsed;
@@ -288,7 +393,7 @@
       if (pctLeft <= 15 || leftDays <= 2) color = '#f87171';
       else if (pctLeft <= 40) color = '#fbbf24';
       return {
-        pct: pctElapsed, color,
+        pct: pctElapsed, color, leftDays,
         labelLeft: `${fmtShortDate(created)} → ${fmtShortDate(task.deadline)}`,
         labelRight: `${leftDays}d left`
       };
