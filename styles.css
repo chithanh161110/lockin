@@ -31,23 +31,33 @@
 html, body {
   margin: 0;
   padding: 0;
+  width: 100%;
+  height: 100%;
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
-  min-height: 100%;
-  overflow-x: clip;
+  overflow: hidden;
   overscroll-behavior-y: none;
 }
 
 body {
-  padding-top: calc(var(--safe-top) + 10px);
-  padding-bottom: calc(var(--nav-h) + var(--safe-bottom) + 22px);
+  height: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
 }
 
 .app {
+  flex: 1 0 0%;
+  min-height: 0;
+  width: 100%;
   max-width: 560px;
   margin: 0 auto;
-  padding: 0 14px;
+  padding: calc(var(--safe-top) + 10px) 14px 20px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
 }
 
 button { font-family: inherit; color: inherit; border: none; cursor: pointer; background: none; }
@@ -103,12 +113,13 @@ button { font-family: inherit; color: inherit; border: none; cursor: pointer; ba
 /* View Stage & Two-Stage Sliding Transitions (0.25s slide -> inner reveal) */
 .view-stage {
   position: relative;
-  overflow-x: clip;
+  overflow-x: hidden;
   min-height: 60vh;
 }
 .view {
   display: none;
   width: 100%;
+  contain: layout;
   will-change: transform, opacity;
 }
 .view.active { display: block; }
@@ -472,12 +483,17 @@ button { font-family: inherit; color: inherit; border: none; cursor: pointer; ba
 .cl-list { margin: 0; padding-left: 17px; color: #d6dceb; font-size: 12.5px; line-height: 1.5; }
 .cl-list li { margin-bottom: 3px; }
 
-/* Gamified 5-Tab Bottom Nav (Active Grows & Lifts) */
+/* Locked 5-Tab Bottom Nav (Flex child — physically cannot slide upward!) */
 .bottom-nav {
-  position: fixed; left: 0; right: 0; bottom: 0;
-  background: rgba(11, 14, 22, 0.92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  background: rgba(11, 14, 22, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   border-top: 1px solid var(--border);
-  padding: 6px 8px calc(var(--safe-bottom) + 6px);
+  padding: 8px 8px calc(var(--safe-bottom) + 6px);
+  transform: translate3d(0, 0, 0);
   z-index: 40;
 }
 .nav-inner {
@@ -486,12 +502,13 @@ button { font-family: inherit; color: inherit; border: none; cursor: pointer; ba
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 2px;
-  align-items: end;
+  align-items: center;
 }
 .nav-btn {
   color: var(--muted);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 3px; padding: 7px 2px; border-radius: 14px;
+  border: 1px solid transparent;
   font-size: 9.5px; font-weight: 700; letter-spacing: 0.01em;
   white-space: nowrap;
   position: relative;
@@ -504,9 +521,9 @@ button { font-family: inherit; color: inherit; border: none; cursor: pointer; ba
 .nav-btn.active {
   color: #fff;
   background: linear-gradient(155deg, rgba(124, 92, 255, 0.32), rgba(34, 211, 238, 0.16));
-  border: 1px solid rgba(124, 92, 255, 0.48);
+  border-color: rgba(124, 92, 255, 0.48);
   box-shadow: 0 6px 18px rgba(124, 92, 255, 0.34);
-  transform: translateY(-5px) scale(1.1);
+  transform: translateY(-4px) scale(1.08);
   z-index: 2;
 }
 .nav-btn.active .nav-ico { color: var(--cyan); transform: scale(1.08); }
@@ -536,7 +553,6 @@ button { font-family: inherit; color: inherit; border: none; cursor: pointer; ba
 }
 .field-hint { font-size: 11px; color: var(--dim); margin: -6px 0 12px; line-height: 1.35; }
 
-/* Unified iOS WebKit input styling — eliminates pill overflow & collision */
 .field input,
 .field select,
 .field textarea {
@@ -590,7 +606,6 @@ button { font-family: inherit; color: inherit; border: none; cursor: pointer; ba
 }
 .modal-actions { display: flex; gap: 8px; margin-top: 14px; }
 
-/* Flash highlight when Pocket chip autofills Start/End */
 .input-flash { animation: inputFlash 0.65s ease; }
 @keyframes inputFlash {
   0% { border-color: var(--cyan); box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.38); background: rgba(34, 211, 238, 0.14); }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lockin-v3-1';
+const CACHE_NAME = 'lockin-v3-3';
 const ASSETS = [
   './',
   './index.html',

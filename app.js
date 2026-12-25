@@ -1283,7 +1283,7 @@
     b.onclick = () => closeModal(b.dataset.close);
   });
 
-  // TWO-STAGE DIRECTION-AWARE SLIDING TAB SWITCH (0.25s slide -> inner reveal)
+  // TWO-STAGE DIRECTION-AWARE SLIDING TAB SWITCH (spam-safe!)
   function switchTab(nextTab) {
     if (nextTab === activeTab) return;
     const prevTab = activeTab;
@@ -1300,8 +1300,10 @@
     const token = ++transitionToken;
     clearTimeout(slideTimer);
     clearTimeout(revealTimer);
+
+    // Clear 'active' + animation classes from ALL views so interrupted tabs never stack
     document.querySelectorAll('.view').forEach((v) => {
-      v.classList.remove('leaving', 'entering', 'content-tucked', 'content-reveal');
+      v.classList.remove('active', 'leaving', 'entering', 'content-tucked', 'content-reveal');
       v.style.transition = '';
       v.style.transform = '';
       v.style.opacity = '';
@@ -1312,7 +1314,6 @@
 
     renderTab(nextTab);
 
-    // Reset internal scroll container so shorter tabs always enter cleanly at the top
     const appScroll = document.querySelector('.app');
     if (appScroll) appScroll.scrollTop = 0;
 
@@ -1335,13 +1336,19 @@
 
     slideTimer = setTimeout(() => {
       if (token !== transitionToken) return;
-      oldEl.classList.remove('active', 'leaving');
-      oldEl.style.transition = '';
-      oldEl.style.transform = '';
-      oldEl.style.opacity = '';
+
+      // Belt-and-suspenders: guarantee ONLY newEl stays active
+      document.querySelectorAll('.view').forEach((v) => {
+        if (v !== newEl) {
+          v.classList.remove('active', 'leaving', 'entering', 'content-tucked', 'content-reveal');
+          v.style.transition = '';
+          v.style.transform = '';
+          v.style.opacity = '';
+        }
+      });
 
       newEl.classList.remove('entering', 'content-tucked');
-      newEl.classList.add('content-reveal');
+      newEl.classList.add('active', 'content-reveal');
       newEl.style.transition = '';
       newEl.style.transform = '';
 
