@@ -1,9 +1,13 @@
-const CACHE_NAME = 'lockin-v4-3';
+const CACHE_NAME = 'lockin-v1-0';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './engine.js',
+  './skyfx.js',
+  './planet.js',
+  './badges.js',
+  './scores.js',
   './app.js',
   './manifest.json',
   './icon.svg',

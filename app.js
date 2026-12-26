@@ -7,8 +7,9 @@
     });
   }
 
-  // App state
+  // App navigation & view state
   let activeTab = 'home';
+  let tasksSubMode = 'short'; // 'short' (To-Dos & Habits) | 'longterm'
   let homeWeekOffset = 0;
   let homeSelectedDayKey = E.todayKey();
   let schedDateKey = E.todayKey();
@@ -29,7 +30,7 @@
   let slideTimer = null;
   let revealTimer = null;
 
-  // Modal state
+  // Modal pointers
   let editBlockId = null;
   let editTaskId = null;
   let editSlotId = null;
@@ -38,341 +39,6 @@
   let draftMilestones = [];
   let pickedTaskColor = E.SWATCHES[0];
   let activePocketRange = null;
-
-  // =========================================================================
-  // LIVE BACKGROUND EFFECTS ENGINE (Stars, Aurora, Fireflies, Rain, Snow, Cyber)
-  // =========================================================================
-  const BgFX = (function () {
-    const canvas = document.getElementById('bgCanvas');
-    const ctx = canvas ? canvas.getContext('2d') : null;
-    let W = 0, H = 0, dpr = 1;
-    let rafId = null;
-    let currentMode = '';
-    let t = 0;
-    let particles = [];
-    let ripples = [];
-    let shooter = null;
-    let nextShooterAt = 0;
-
-    function resolveMode() {
-      const s = E.state.settings || E.DEFAULT_SETTINGS;
-      if (s.bgIntensity === 'off') return 'off';
-      const fx = s.bgEffect || 'auto';
-      if (fx !== 'auto') return fx;
-      const th = s.theme || 'midnight';
-      if (th === 'emerald') return 'aurora';
-      if (th === 'sunset') return 'fireflies';
-      if (th === 'nordic' || th === 'light') return 'snow';
-      return 'stars';
-    }
-
-    function intensityMult() {
-      const i = (E.state.settings && E.state.settings.bgIntensity) || 'subtle';
-      if (i === 'off') return 0;
-      return i === 'vivid' ? 1.0 : 0.56;
-    }
-
-    function getAccents() {
-      const s = E.state.settings || E.DEFAULT_SETTINGS;
-      const obj = E.ACCENTS.find((a) => a.hex === s.accent) || E.ACCENTS[0];
-      return { c1: obj.hex, c2: obj.hex2, isLight: s.theme === 'light' };
-    }
-
-    function resize() {
-      if (!canvas) return;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      W = window.innerWidth;
-      H = window.innerHeight;
-      canvas.width = Math.floor(W * dpr);
-      canvas.height = Math.floor(H * dpr);
-      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
-
-    function seed(mode) {
-      particles = [];
-      ripples = [];
-      shooter = null;
-      nextShooterAt = performance.now() + 3500;
-      if (!W || !H) resize();
-
-      if (mode === 'stars') {
-        for (let i = 0; i < 88; i++) {
-          particles.push({
-            x: Math.random() * W,
-            y: Math.random() * H,
-            r: 0.6 + Math.random() * 1.5,
-            phase: Math.random() * Math.PI * 2,
-            spd: 0.015 + Math.random() * 0.03,
-            tint: i % 7 === 0 ? 1 : (i % 9 === 0 ? 2 : 0)
-          });
-        }
-      } else if (mode === 'fireflies') {
-        for (let i = 0; i < 34; i++) {
-          particles.push({
-            x: Math.random() * W,
-            y: Math.random() * H,
-            r: 1.8 + Math.random() * 2.8,
-            vy: 0.25 + Math.random() * 0.45,
-            phase: Math.random() * Math.PI * 2,
-            sway: 0.3 + Math.random() * 0.6,
-            warm: Math.random() > 0.35
-          });
-        }
-      } else if (mode === 'rain') {
-        for (let i = 0; i < 64; i++) {
-          particles.push({
-            x: Math.random() * (W + 80),
-            y: Math.random() * H,
-            len: 12 + Math.random() * 18,
-            vy: 8 + Math.random() * 6,
-            a: 0.16 + Math.random() * 0.28
-          });
-        }
-      } else if (mode === 'snow') {
-        for (let i = 0; i < 56; i++) {
-          particles.push({
-            x: Math.random() * W,
-            y: Math.random() * H,
-            r: 1.2 + Math.random() * 2.4,
-            vy: 0.45 + Math.random() * 0.9,
-            phase: Math.random() * Math.PI * 2,
-            a: 0.3 + Math.random() * 0.5
-          });
-        }
-      } else if (mode === 'cyber') {
-        for (let i = 0; i < 22; i++) {
-          particles.push({
-            x: Math.random() * W,
-            y: Math.random() * H,
-            len: 35 + Math.random() * 75,
-            vy: 1.4 + Math.random() * 2.2,
-            alt: i % 2 === 0
-          });
-        }
-      }
-    }
-
-    function drawStars(mult, acc, now) {
-      particles.forEach((p) => {
-        p.phase += p.spd;
-        const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(p.phase));
-        const alpha = tw * mult * 0.85;
-        ctx.fillStyle = p.tint === 1
-          ? E.hexToRgba(acc.c2, alpha)
-          : p.tint === 2
-            ? E.hexToRgba(acc.c1, alpha)
-            : (acc.isLight ? `rgba(30,41,59,${alpha * 0.55})` : `rgba(244,248,255,${alpha})`);
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fill();
-      });
-
-      if (!shooter && now > nextShooterAt) {
-        shooter = {
-          x: W * (0.2 + Math.random() * 0.7),
-          y: H * (0.06 + Math.random() * 0.28),
-          vx: -8 - Math.random() * 4,
-          vy: 4 + Math.random() * 3,
-          life: 1
-        };
-        nextShooterAt = now + 8000 + Math.random() * 6000;
-      }
-      if (shooter) {
-        const g = ctx.createLinearGradient(shooter.x, shooter.y, shooter.x - shooter.vx * 7, shooter.y - shooter.vy * 7);
-        const headCol = acc.isLight ? `rgba(99,102,241,${shooter.life * mult})` : `rgba(255,255,255,${shooter.life * mult})`;
-        g.addColorStop(0, headCol);
-        g.addColorStop(1, 'transparent');
-        ctx.strokeStyle = g;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(shooter.x, shooter.y);
-        ctx.lineTo(shooter.x - shooter.vx * 7, shooter.y - shooter.vy * 7);
-        ctx.stroke();
-        shooter.x += shooter.vx;
-        shooter.y += shooter.vy;
-        shooter.life -= 0.032;
-        if (shooter.life <= 0) shooter = null;
-      }
-    }
-
-    function drawAurora(mult, acc) {
-      const ribbons = [
-        { yBase: H * 0.22, amp: 34, freq: 0.006, spd: 0.012, col: acc.c1, h: H * 0.28 },
-        { yBase: H * 0.34, amp: 28, freq: 0.008, spd: -0.009, col: acc.c2, h: H * 0.26 },
-        { yBase: H * 0.78, amp: 24, freq: 0.007, spd: 0.01, col: acc.c2, h: H * 0.22 }
-      ];
-      ribbons.forEach((rb, idx) => {
-        const grad = ctx.createLinearGradient(0, rb.yBase - rb.h * 0.5, 0, rb.yBase + rb.h * 0.6);
-        grad.addColorStop(0, 'transparent');
-        grad.addColorStop(0.45, E.hexToRgba(rb.col, 0.22 * mult));
-        grad.addColorStop(1, 'transparent');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.moveTo(0, rb.yBase + rb.h);
-        for (let x = 0; x <= W + 24; x += 24) {
-          const y = rb.yBase + Math.sin(x * rb.freq + t * rb.spd * 60 + idx * 2) * rb.amp;
-          ctx.lineTo(x, y - rb.h * 0.35);
-        }
-        ctx.lineTo(W, rb.yBase + rb.h);
-        ctx.closePath();
-        ctx.fill();
-      });
-    }
-
-    function drawFireflies(mult, acc) {
-      particles.forEach((p) => {
-        p.y -= p.vy;
-        p.phase += 0.025;
-        p.x += Math.sin(p.phase) * p.sway;
-        if (p.y < -15) { p.y = H + 15; p.x = Math.random() * W; }
-        const pulse = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(p.phase * 1.4));
-        const col = p.warm ? '#fbbf24' : acc.c2;
-        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 4.5);
-        g.addColorStop(0, E.hexToRgba(col, 0.85 * pulse * mult));
-        g.addColorStop(1, 'transparent');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r * 4.5, 0, Math.PI * 2);
-        ctx.fill();
-      });
-    }
-
-    function drawRain(mult, acc) {
-      ctx.lineWidth = 1.1;
-      particles.forEach((p) => {
-        p.x -= p.vy * 0.16;
-        p.y += p.vy;
-        if (p.y > H + 20) {
-          if (Math.random() < 0.16) {
-            ripples.push({ x: p.x, y: H * (0.72 + Math.random() * 0.25), r: 2, a: 0.45 * mult });
-          }
-          p.y = -20;
-          p.x = Math.random() * (W + 80);
-        }
-        ctx.strokeStyle = E.hexToRgba(acc.c2, p.a * mult);
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(p.x + p.len * 0.16, p.y - p.len);
-        ctx.stroke();
-      });
-
-      for (let i = ripples.length - 1; i >= 0; i--) {
-        const rp = ripples[i];
-        ctx.strokeStyle = E.hexToRgba(acc.c2, rp.a);
-        ctx.beginPath();
-        ctx.ellipse(rp.x, rp.y, rp.r * 1.8, rp.r * 0.55, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        rp.r += 0.7;
-        rp.a -= 0.014;
-        if (rp.a <= 0) ripples.splice(i, 1);
-      }
-    }
-
-    function drawSnow(mult, acc) {
-      particles.forEach((p) => {
-        p.y += p.vy;
-        p.phase += 0.02;
-        p.x += Math.sin(p.phase) * 0.45;
-        if (p.y > H + 10) { p.y = -10; p.x = Math.random() * W; }
-        ctx.fillStyle = acc.isLight
-          ? E.hexToRgba(acc.c1, p.a * 0.52 * mult)
-          : `rgba(241,245,255,${p.a * 0.72 * mult})`;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fill();
-      });
-    }
-
-    function drawCyber(mult, acc) {
-      // Subtle horizon perspective grid near bottom (shines right behind glass dock)
-      const horizonY = H * 0.56;
-      ctx.strokeStyle = E.hexToRgba(acc.c1, 0.18 * mult);
-      ctx.lineWidth = 1;
-      for (let i = -8; i <= 8; i++) {
-        ctx.beginPath();
-        ctx.moveTo(W / 2 + i * 18, horizonY);
-        ctx.lineTo(W / 2 + i * 88, H);
-        ctx.stroke();
-      }
-      const offset = (t * 0.7) % 1;
-      for (let j = 0; j < 10; j++) {
-        const prog = Math.pow((j + offset) / 10, 2);
-        const y = horizonY + prog * (H - horizonY);
-        ctx.strokeStyle = E.hexToRgba(acc.c2, prog * 0.24 * mult);
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(W, y);
-        ctx.stroke();
-      }
-      // Subtle falling digital streaks
-      particles.forEach((p) => {
-        p.y += p.vy;
-        if (p.y - p.len > H) { p.y = -10; p.x = Math.random() * W; }
-        const g = ctx.createLinearGradient(p.x, p.y - p.len, p.x, p.y);
-        g.addColorStop(0, 'transparent');
-        g.addColorStop(1, E.hexToRgba(p.alt ? acc.c2 : acc.c1, 0.34 * mult));
-        ctx.strokeStyle = g;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y - p.len);
-        ctx.lineTo(p.x, p.y);
-        ctx.stroke();
-      });
-    }
-
-    function loop(now) {
-      if (!ctx || document.hidden) { rafId = null; return; }
-      const mode = resolveMode();
-      const mult = intensityMult();
-      if (mode === 'off' || mult === 0) {
-        ctx.clearRect(0, 0, W, H);
-        rafId = null;
-        return;
-      }
-      if (mode !== currentMode) {
-        currentMode = mode;
-        seed(mode);
-      }
-      ctx.clearRect(0, 0, W, H);
-      t += 0.016;
-      const acc = getAccents();
-
-      if (mode === 'stars') drawStars(mult, acc, now);
-      else if (mode === 'aurora') drawAurora(mult, acc);
-      else if (mode === 'fireflies') drawFireflies(mult, acc);
-      else if (mode === 'rain') drawRain(mult, acc);
-      else if (mode === 'snow') drawSnow(mult, acc);
-      else if (mode === 'cyber') drawCyber(mult, acc);
-
-      rafId = requestAnimationFrame(loop);
-    }
-
-    function refresh() {
-      if (!ctx) return;
-      const mode = resolveMode();
-      if (mode === 'off') {
-        currentMode = 'off';
-        if (rafId) cancelAnimationFrame(rafId);
-        rafId = null;
-        ctx.clearRect(0, 0, W, H);
-        return;
-      }
-      if (mode !== currentMode) {
-        currentMode = mode;
-        seed(mode);
-      }
-      if (!rafId && !document.hidden) rafId = requestAnimationFrame(loop);
-    }
-
-    window.addEventListener('resize', () => { resize(); seed(currentMode); });
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) refresh();
-      else if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
-    });
-
-    resize();
-    return { refresh };
-  })();
 
   // =========================================================================
   // APPEARANCE, HAPTICS, SOUND & TOAST
@@ -394,7 +60,7 @@
     const meta = document.getElementById('metaThemeColor');
     if (meta) meta.setAttribute('content', themeObj.meta);
 
-    BgFX.refresh();
+    if (window.LockInSky) window.LockInSky.refresh();
   }
 
   function haptic(force = false) {
@@ -497,12 +163,29 @@
       E.save();
       playPopSound();
       if (sourceEl) burst(sourceEl, seg.task.color || '#34d399');
+      E.evaluateBadges();
       renderAll();
       toast(`Logged ${E.fmtDur(planned)}`, 'Edit min', () => openLogModal(seg.logKey));
     }
   }
 
-  // BACKUP REMINDER & EXPORT
+  // Hook into 10-tap Easter egg from skyfx.js
+  if (window.LockInSky) {
+    window.LockInSky.setOnMeteorCallback(() => {
+      E.state.meteorCalls = (E.state.meteorCalls || 0) + 1;
+      E.save();
+      haptic(true);
+      const newBadges = E.evaluateBadges();
+      toast('🌠 Meteor Shower activated!');
+      if (newBadges.some((b) => b.id === 'meteor_caller')) {
+        setTimeout(() => toast('Unlocked Badge: Meteor Caller 🌠'), 1200);
+      }
+    });
+  }
+
+  // =========================================================================
+  // BACKUPS
+  // =========================================================================
   function renderBackupStatus() {
     const b = E.getBackupStatus();
     const dot = document.getElementById('settingsDot');
@@ -521,7 +204,7 @@
     const blob = new Blob([JSON.stringify(E.state, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `lockin-backup-${E.todayKey()}.json`;
+    a.download = `lockin-v1-backup-${E.todayKey()}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
 
@@ -539,7 +222,7 @@
     if (!b.needsReminder) return;
     if (E.state.backupDismissedOn === E.todayKey()) return;
     const msg = b.daysLeft > 0
-      ? `Only ${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} left on your weekly backup cycle (last saved ${b.daysSince}d ago). Save a quick JSON copy to Files/iCloud Drive so your schedule is always safe.`
+      ? `Only ${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} left on your weekly backup cycle (last saved ${b.daysSince}d ago). Save a quick JSON copy to Files/iCloud Drive so your schedule & planets are always safe.`
       : b.daysLeft === 0
         ? `Your 7-day backup is due today (last saved ${b.daysSince}d ago). Save a JSON copy so you never lose your progress.`
         : `Your weekly backup is overdue by ${Math.abs(b.daysLeft)}d. Save a JSON copy to Files/iCloud Drive now.`;
@@ -547,7 +230,9 @@
     openModal('backupModal');
   }
 
-  // HEADER
+  // =========================================================================
+  // HEADER & DEADLINE CAROUSEL
+  // =========================================================================
   function renderHeader() {
     const now = new Date();
     document.getElementById('todayLabel').textContent = now.toLocaleDateString(undefined, {
@@ -563,7 +248,6 @@
     renderBackupStatus();
   }
 
-  // HOME DEADLINE WIDGET CAROUSEL
   function startCarouselAuto() {
     clearInterval(carouselTimer);
     if (carouselCount <= 1) return;
@@ -598,7 +282,7 @@
         <div class="dl-widget-slide" id="dlEmptySlide" style="background:linear-gradient(135deg,rgba(29,35,58,0.75),rgba(20,24,38,0.75))">
           <div class="dlw-top">
             <div>
-              <div class="dlw-kicker">Deadline Widget</div>
+              <div class="dlw-kicker">Deadline Carousel</div>
               <div class="dlw-title">Add a Long-Term Goal</div>
               <div class="dlw-dates">Swipeable countdown cards live right here.</div>
             </div>
@@ -606,7 +290,10 @@
           </div>
         </div>
       `;
-      document.getElementById('dlEmptySlide').onclick = () => switchTab('longterm');
+      document.getElementById('dlEmptySlide').onclick = () => {
+        tasksSubMode = 'longterm';
+        switchTab('tasks');
+      };
       clearInterval(carouselTimer);
       return;
     }
@@ -647,7 +334,10 @@
       : '';
 
     track.querySelectorAll('[data-go-lt]').forEach((sl) => {
-      sl.onclick = () => switchTab('longterm');
+      sl.onclick = () => {
+        tasksSubMode = 'longterm';
+        switchTab('tasks');
+      };
     });
     dotsEl.querySelectorAll('[data-dot]').forEach((dot) => {
       dot.onclick = () => {
@@ -673,9 +363,12 @@
     startCarouselAuto();
   }
 
-  // HOME
+  // =========================================================================
+  // TAB 2: HOME
+  // =========================================================================
   function renderHome() {
     renderDeadlineCarousel();
+    if (window.LockInPlanet) window.LockInPlanet.renderHomePortal();
 
     const tk = E.todayKey();
     const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
@@ -772,36 +465,9 @@
       switchTab('schedule');
     };
 
-    const goalTasks = E.state.tasks.filter((t) => (t.kind === 'longterm' || t.kind === 'permanent') && !t.archived);
-    const goalsEl = document.getElementById('homeGoalsList');
-    if (!goalTasks.length) {
-      goalsEl.innerHTML = `<div class="muted">No ongoing goals yet.</div>`;
-    } else {
-      goalsEl.innerHTML = goalTasks.map((t) => {
-        let actMin = 0;
-        let planMin = 0;
-        weekKeys.forEach((dk) => {
-          E.getSlotSegments(dk).forEach((s) => { if (s.task.id === t.id) planMin += s.endMin - s.startMin; });
-        });
-        Object.values(E.state.logs).forEach((l) => {
-          if (l && l.done && l.taskId === t.id && weekKeys.includes(l.date)) actMin += Number(l.actualMin) || 0;
-        });
-        const goal = t.weeklyGoalMin || 60;
-        return `
-          <div class="goal-row">
-            <div class="goal-head">
-              <span class="g-name"><i class="dot" style="background:${t.color}"></i>${E.esc(t.title)}</span>
-              <span class="g-val">${E.fmtHrsCompact(actMin)} / ${E.fmtHrsCompact(goal)} (${E.fmtHrsCompact(planMin)} plan)</span>
-            </div>
-            <div class="track"><div class="fill" style="width:${Math.min(100, (actMin / goal) * 100).toFixed(1)}%;background:${t.color}"></div></div>
-          </div>
-        `;
-      }).join('');
-    }
-
     const todayEl = document.getElementById('homeTodayList');
     if (!todaySlots.length) {
-      todayEl.innerHTML = `<div class="muted">No tasks slotted for today yet. Tap a pocket in Schedule!</div>`;
+      todayEl.innerHTML = `<div class="muted">No tasks slotted for today yet. Tap an open pocket in Schedule!</div>`;
     } else {
       todayEl.innerHTML = todaySlots.map((s) => {
         const done = !!(s.log && s.log.done);
@@ -828,57 +494,68 @@
     }
   }
 
-  // TAB 0: TASKS
+  // =========================================================================
+  // TAB 1: COMBINED TASKS (Short-Term FIRST | Long-Term Goals)
+  // =========================================================================
   function renderTasks() {
-    document.getElementById('taskFilterSeg').querySelectorAll('button').forEach((b) => {
-      b.classList.toggle('active', b.dataset.tf === taskFilter);
+    // Top Slider switcher: [ Tasks | Long-Term ]
+    document.getElementById('tasksMainSeg').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tm === tasksSubMode);
     });
-    const habits = E.state.tasks.filter((t) => t.kind === 'permanent' && !t.archived);
-    const todos = E.state.tasks.filter((t) => t.kind === 'temporary' && !t.archived && !t.done);
-    const archivedCount = E.state.tasks.filter((t) => E.isTaskArchived(t)).length;
+
+    const isShort = tasksSubMode === 'short';
+    document.getElementById('tasksShortWrap').style.display = isShort ? 'block' : 'none';
+    document.getElementById('tasksLongWrap').style.display = isShort ? 'none' : 'block';
+    document.getElementById('addTaskMainBtn').textContent = isShort ? '+ Task' : '+ Goal';
+
     const weekKeys = E.getWeekKeys(0);
 
-    let html = '';
-    if (taskFilter === 'all' || taskFilter === 'temporary') {
-      html += `<div class="section-lbl"><span>To-Do List</span><span>${todos.length} open</span></div>`;
-      html += todos.length ? todos.map((t) => renderTaskCard(t, weekKeys)).join('') : `<div class="empty-box">Inbox zero! Tap <strong>+ Task</strong> to add a to-do.</div>`;
-    }
-    if (taskFilter === 'all' || taskFilter === 'permanent') {
-      html += `<div class="section-lbl"><span>Ongoing Habits</span><span>${habits.length}</span></div>`;
-      html += habits.length ? habits.map((t) => renderTaskCard(t, weekKeys)).join('') : `<div class="empty-box">No habits yet (e.g. School Work).</div>`;
-    }
-
-    document.getElementById('tasksContainer').innerHTML = html;
-    bindTaskCardEvents(document.getElementById('tasksContainer'));
-
-    const archLink = document.getElementById('tasksArchiveLink');
-    if (archivedCount > 0) {
-      archLink.style.display = 'flex';
-      archLink.innerHTML = `<span>${archivedCount} completed / archived item${archivedCount > 1 ? 's' : ''}</span><span>View Archive &rsaquo;</span>`;
-      archLink.onclick = () => { archiveSubTab = 'completed'; switchTab('archive'); };
-    } else {
-      archLink.style.display = 'none';
-    }
-  }
-
-  // TAB 1: LONG-TERM
-  function renderLongTerm() {
-    const goals = E.state.tasks
-      .filter((t) => t.kind === 'longterm' && !t.archived)
-      .sort((a, b) => {
-        if (!a.deadline && !b.deadline) return 0;
-        if (!a.deadline) return 1;
-        if (!b.deadline) return -1;
-        return E.dayDiff(E.todayKey(), a.deadline) - E.dayDiff(E.todayKey(), b.deadline);
+    if (isShort) {
+      document.getElementById('taskFilterSeg').querySelectorAll('button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tf === taskFilter);
       });
-    const weekKeys = E.getWeekKeys(0);
-    const el = document.getElementById('longtermContainer');
-    if (!goals.length) {
-      el.innerHTML = `<div class="empty-box">No long-term goals yet.<br/>Tap <strong>+ Goal</strong> to add big deadlines like exams or uni apps!</div>`;
-      return;
+      const habits = E.state.tasks.filter((t) => t.kind === 'permanent' && !t.archived);
+      const todos = E.state.tasks.filter((t) => t.kind === 'temporary' && !t.archived && !t.done);
+      const archivedCount = E.state.tasks.filter((t) => E.isTaskArchived(t)).length;
+
+      let html = '';
+      if (taskFilter === 'all' || taskFilter === 'temporary') {
+        html += `<div class="section-lbl"><span>To-Do List</span><span>${todos.length} open</span></div>`;
+        html += todos.length ? todos.map((t) => renderTaskCard(t, weekKeys)).join('') : `<div class="empty-box">Inbox zero! Tap <strong>+ Task</strong> to add a to-do.</div>`;
+      }
+      if (taskFilter === 'all' || taskFilter === 'permanent') {
+        html += `<div class="section-lbl"><span>Ongoing Habits</span><span>${habits.length}</span></div>`;
+        html += habits.length ? habits.map((t) => renderTaskCard(t, weekKeys)).join('') : `<div class="empty-box">No habits yet (e.g. School Work).</div>`;
+      }
+      document.getElementById('tasksContainer').innerHTML = html;
+      bindTaskCardEvents(document.getElementById('tasksContainer'));
+
+      const archLink = document.getElementById('tasksArchiveLink');
+      if (archivedCount > 0) {
+        archLink.style.display = 'flex';
+        archLink.innerHTML = `<span>${archivedCount} completed / archived item${archivedCount > 1 ? 's' : ''}</span><span>View Archive &rsaquo;</span>`;
+        archLink.onclick = () => { archiveSubTab = 'completed'; switchTab('archive'); };
+      } else {
+        archLink.style.display = 'none';
+      }
+    } else {
+      // Long-Term Goals
+      const goals = E.state.tasks
+        .filter((t) => t.kind === 'longterm' && !t.archived)
+        .sort((a, b) => {
+          if (!a.deadline && !b.deadline) return 0;
+          if (!a.deadline) return 1;
+          if (!b.deadline) return -1;
+          return E.dayDiff(E.todayKey(), a.deadline) - E.dayDiff(E.todayKey(), b.deadline);
+        });
+      const el = document.getElementById('longtermContainer');
+      if (!goals.length) {
+        el.innerHTML = `<div class="empty-box">No long-term goals yet.<br/>Tap <strong>+ Goal</strong> to add big milestones like exams or uni apps!</div>`;
+      } else {
+        el.innerHTML = goals.map((t) => renderTaskCard(t, weekKeys, true)).join('');
+        bindTaskCardEvents(el);
+      }
     }
-    el.innerHTML = goals.map((t) => renderTaskCard(t, weekKeys, true)).join('');
-    bindTaskCardEvents(el);
   }
 
   function renderTaskCard(t, weekKeys, isLtView = false) {
@@ -969,6 +646,7 @@
         t.archivedAt = E.todayKey();
         E.save();
         burst(btn, t.color || '#34d399');
+        E.evaluateBadges();
         setTimeout(() => {
           renderAll();
           toast('Done → moved to Archive', 'View', () => { archiveSubTab = 'completed'; switchTab('archive'); });
@@ -1023,7 +701,9 @@
     });
   }
 
+  // =========================================================================
   // TAB 3: SCHEDULE
+  // =========================================================================
   function renderSchedule() {
     document.getElementById('schedViewSeg').querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', b.dataset.sv === schedView);
@@ -1180,7 +860,9 @@
     document.getElementById('weekScroll').scrollTop = 6 * E.WK_HOUR_PX;
   }
 
-  // TAB 4: ARCHIVE & UPDATES LIBRARY
+  // =========================================================================
+  // TAB 4: ARCHIVE (Archive · Shooting Star Scores · Updates)
+  // =========================================================================
   function renderArchive() {
     document.getElementById('archiveSeg').querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', b.dataset.as === archiveSubTab);
@@ -1188,6 +870,13 @@
     const controls = document.getElementById('archControls');
     const container = document.getElementById('archiveContainer');
     const badge = document.getElementById('archiveCountBadge');
+
+    if (archiveSubTab === 'scores') {
+      controls.style.display = 'none';
+      badge.textContent = `${(E.state.scoreGroups || []).length} groups`;
+      if (window.LockInScores) window.LockInScores.renderArchiveScoresTab();
+      return;
+    }
 
     if (archiveSubTab === 'updates') {
       controls.style.display = 'none';
@@ -1205,6 +894,7 @@
       return;
     }
 
+    // Default: 'completed'
     controls.style.display = 'block';
     document.getElementById('archFilterSeg').querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', b.dataset.af === archiveFilter);
@@ -1275,7 +965,9 @@
     });
   }
 
-  // MODALS: TIME BLOCK
+  // =========================================================================
+  // MODALS
+  // =========================================================================
   function buildDowChips(containerId, selectedArr) {
     const el = document.getElementById(containerId);
     el.innerHTML = E.MON_FIRST.map((dow) => `<button type="button" class="dow-chip ${selectedArr.includes(dow) ? 'on' : ''}" data-dow="${dow}">${E.DOW_LABELS[dow]}</button>`).join('');
@@ -1363,7 +1055,7 @@
     toast('Block deleted');
   };
 
-  // TASK / LONG-TERM MODAL
+  // TASK / GOAL MODAL
   function renderSwatches() {
     const el = document.getElementById('tskSwatches');
     el.innerHTML = E.SWATCHES.map((hex) => `<button type="button" class="swatch ${pickedTaskColor === hex ? 'on' : ''}" style="background:${hex}" data-hex="${hex}"></button>`).join('');
@@ -1440,8 +1132,10 @@
     openModal('taskModal');
   }
 
-  document.getElementById('addTaskBtn').onclick = () => { haptic(); openTaskModal(null, taskFilter === 'permanent' ? 'permanent' : 'temporary'); };
-  document.getElementById('addLtBtn').onclick = () => { haptic(); openTaskModal(null, 'longterm'); };
+  document.getElementById('addTaskMainBtn').onclick = () => {
+    haptic();
+    openTaskModal(null, tasksSubMode === 'longterm' ? 'longterm' : (taskFilter === 'permanent' ? 'permanent' : 'temporary'));
+  };
 
   document.getElementById('tskSaveBtn').onclick = () => {
     const kind = document.getElementById('tskKind').value;
@@ -1793,12 +1487,15 @@
     log.actualMin = Math.max(0, Number(document.getElementById('logMinInput').value) || 0);
     E.save();
     haptic();
+    E.evaluateBadges();
     closeModal('logModal');
     renderAll();
     toast(`Updated to ${E.fmtDur(log.actualMin)}`);
   };
 
+  // =========================================================================
   // SETTINGS MODAL
+  // =========================================================================
   function renderSettingsModal() {
     const s = E.state.settings || E.DEFAULT_SETTINGS;
 
@@ -1883,7 +1580,6 @@
       renderSettingsModal();
     };
   });
-
   document.getElementById('setFontSel').onchange = (e) => {
     haptic();
     E.state.settings.font = e.target.value;
@@ -1990,7 +1686,7 @@
     toast('Sample routine restored');
   };
   document.getElementById('clearAllBtn').onclick = () => {
-    if (!confirm('Erase everything and reset the app to blank?')) return;
+    if (!confirm('Erase everything and reset app to blank?')) return;
     E.replaceState(E.blankState());
     applySettingsToDOM();
     closeModal('settingsModal');
@@ -1998,7 +1694,7 @@
     toast('App reset!');
   };
 
-  // MODALS
+  // MODAL HELPERS
   function openModal(id) { document.getElementById(id).classList.add('open'); }
   function closeModal(id) { document.getElementById(id).classList.remove('open'); }
   document.querySelectorAll('.modal-bg').forEach((bg) => {
@@ -2008,7 +1704,9 @@
     b.onclick = () => { haptic(); closeModal(b.dataset.close); };
   });
 
-  // TWO-STAGE SLIDING TAB SWITCH
+  // =========================================================================
+  // SPAM-SAFE 5-TAB TRANSITIONS
+  // =========================================================================
   function switchTab(nextTab) {
     if (nextTab === activeTab) return;
     haptic();
@@ -2025,6 +1723,11 @@
     const token = ++transitionToken;
     clearTimeout(slideTimer);
     clearTimeout(revealTimer);
+
+    // Stop animated diorama canvas loop if leaving badges tab
+    if (prevTab === 'badges' && window.LockInBadges) window.LockInBadges.stop();
+
+    // Prevent tab stacking: clear active & leaving classes on all tabs immediately
     document.querySelectorAll('.view').forEach((v) => {
       v.classList.remove('active', 'leaving', 'entering', 'content-tucked', 'content-reveal');
       v.style.transition = '';
@@ -2099,22 +1802,35 @@
     b.onclick = () => switchTab(b.dataset.tab);
   });
 
-  // Other listeners
+  // Home controls
   document.getElementById('homePrevWk').onclick = () => { haptic(); homeWeekOffset--; renderHome(); };
   document.getElementById('homeNextWk').onclick = () => { haptic(); homeWeekOffset++; renderHome(); };
-  document.getElementById('homeGoTasks').onclick = () => switchTab('longterm');
   document.getElementById('homeGoSched').onclick = () => switchTab('schedule');
 
+  // Tasks slider control [ Tasks | Long-Term ]
+  document.getElementById('tasksMainSeg').querySelectorAll('button').forEach((b) => {
+    b.onclick = () => {
+      haptic();
+      tasksSubMode = b.dataset.tm;
+      renderTasks();
+    };
+  });
+  document.getElementById('taskFilterSeg').querySelectorAll('button').forEach((b) => {
+    b.onclick = () => {
+      haptic();
+      taskFilter = b.dataset.tf;
+      renderTasks();
+    };
+  });
+
+  // Schedule controls
   document.getElementById('schedPrev').onclick = () => { haptic(); schedDateKey = E.addDays(schedDateKey, schedView === 'day' ? -1 : -7); renderSchedule(); };
   document.getElementById('schedNext').onclick = () => { haptic(); schedDateKey = E.addDays(schedDateKey, schedView === 'day' ? 1 : 7); renderSchedule(); };
   document.getElementById('schedViewSeg').querySelectorAll('button').forEach((b) => {
     b.onclick = () => { haptic(); schedView = b.dataset.sv; renderSchedule(); };
   });
 
-  document.getElementById('taskFilterSeg').querySelectorAll('button').forEach((b) => {
-    b.onclick = () => { haptic(); taskFilter = b.dataset.tf; renderTasks(); };
-  });
-
+  // Archive controls
   document.getElementById('archiveSeg').querySelectorAll('button').forEach((b) => {
     b.onclick = () => { haptic(); archiveSubTab = b.dataset.as; renderArchive(); };
   });
@@ -2124,9 +1840,9 @@
   document.getElementById('archSearch').oninput = () => renderArchive();
 
   function renderTab(tab) {
-    if (tab === 'home') renderHome();
+    if (tab === 'badges' && window.LockInBadges) window.LockInBadges.renderTab();
     if (tab === 'tasks') renderTasks();
-    if (tab === 'longterm') renderLongTerm();
+    if (tab === 'home') renderHome();
     if (tab === 'schedule') renderSchedule();
     if (tab === 'archive') renderArchive();
   }
@@ -2134,6 +1850,7 @@
   function renderAll() {
     renderHeader();
     renderTab(activeTab);
+    if (window.LockInPlanet) window.LockInPlanet.refreshIfOpen();
   }
 
   applySettingsToDOM();
